@@ -262,3 +262,33 @@ insert into public.en_servicos (nome, descricao, duracao_min, preco, ordem) valu
  ('Alongamento em gel', 'Aplicação completa com molde', 150, 150, 5),
  ('Manutenção do alongamento', 'Manutenção em até 21 dias', 90, 90, 6),
  ('Nail art (por unha)', 'Decoração personalizada', 15, 10, 7);
+
+-- ===== Expediente por turno + notificações das 8h =====
+alter table public.en_excecoes add column if not exists turno text check (turno in ('manha','tarde'));
+
+create table public.en_push_config (
+  id int primary key default 1 check (id = 1),
+  publica text, privada text,
+  cron_token text not null default encode(extensions.gen_random_bytes(24), 'hex')
+);
+insert into public.en_push_config (id) values (1);
+alter table public.en_push_config enable row level security; -- só a função (service role) lê
+
+create table public.en_push_inscricoes (
+  id uuid primary key default gen_random_uuid(),
+  email text not null, endpoint text not null unique, p256dh text not null, auth text not null,
+  ultimo_dia date, criado_em timestamptz default now()
+);
+alter table public.en_push_inscricoes enable row level security;
+create policy en_push_adm on public.en_push_inscricoes for all to authenticated
+  using (public.en_is_admin() and email = lower(auth.jwt() ->> 'email'))
+  with check (public.en_is_admin() and email = lower(auth.jwt() ->> 'email'));
+
+-- Edge Function "en-notificacoes" (no Supabase) envia o push; este agendamento chama às 8h de Fortaleza
+select cron.schedule('en-resumo-8h', '0 11 * * *', $$
+  select net.http_post(
+    url := 'https://lmvurgqrbfljrnpqojcg.supabase.co/functions/v1/en-notificacoes',
+    headers := jsonb_build_object('Content-Type', 'application/json',
+      'x-cron-token', (select cron_token from public.en_push_config where id = 1)),
+    body := '{"acao":"diario"}'::jsonb, timeout_milliseconds := 60000)
+$$);
