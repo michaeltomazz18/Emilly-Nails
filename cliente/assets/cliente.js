@@ -7,6 +7,15 @@ import {
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false } });
 
 const CHAVE_DADOS = 'emillynails:cliente';
+const CHAVE_CODIGOS = 'emillynails:codigos'; // id do agendamento -> código para cancelar (só neste celular)
+const lerCodigos = () => { try { return JSON.parse(localStorage.getItem(CHAVE_CODIGOS)) || {}; } catch { return {}; } };
+function guardarCodigo(id, codigo) {
+  try {
+    const c = lerCodigos(); c[id] = codigo;
+    const ids = Object.keys(c); if (ids.length > 30) delete c[ids[0]];
+    localStorage.setItem(CHAVE_CODIGOS, JSON.stringify(c));
+  } catch {}
+}
 const salvo = (() => { try { return JSON.parse(localStorage.getItem(CHAVE_DADOS)) || {}; } catch { return {}; } })();
 
 const E = {
@@ -329,6 +338,7 @@ async function confirmar() {
     return;
   }
   try { localStorage.setItem(CHAVE_DADOS, JSON.stringify({ nome, tel: E.tel })); } catch {}
+  if (data.codigo) guardarCodigo(data.id, data.codigo);
   E.resultado = data;
   E.slots = null;
   E.obs = '';
@@ -363,7 +373,7 @@ function passoOk() {
         <button class="btn btn-secundario btn-bloco" id="btn-cal">Salvar no meu calendário</button>
         <button class="link" id="btn-fim">Voltar ao início</button>
       </div>
-      ${E.cfg.whatsapp ? `<p class="small muted" style="margin-top:16px">Precisa remarcar ou cancelar? Fale com a gente pelo WhatsApp.</p>` : ''}
+      <p class="small muted" style="margin-top:16px">Imprevisto? Você pode cancelar em <b>Ver meus agendamentos</b>, neste mesmo celular.</p>
     </div>`;
   base({ oculto: true });
   $('#btn-fim').onclick = () => history.back();
@@ -417,11 +427,35 @@ function passoMeus() {
       $('#ir-agendar').onclick = () => { E.data = null; E.hora = null; history.replaceState({ en: 1 }, ''); E.passo = 1; render(); };
       return;
     }
+    const codigos = lerCodigos();
+    const algumSemCodigo = data.some(a => !codigos[a.id]);
     $('#lista-meus').innerHTML = data.map(a => {
       const dt = parseISO(a.data);
-      return `<div class="meu"><div class="dia"><small>${DIAS_CURTO[dt.getDay()]}</small><b>${dt.getDate()}</b><small>${MESES[dt.getMonth()].slice(0, 3)}</small></div>
-        <div><b>${esc(a.servico)}</b><div class="muted">às ${hhmm(a.inicio)}</div></div></div>`;
-    }).join('') + (E.cfg.whatsapp ? `<p class="small muted center">Para remarcar ou cancelar, <a href="${linkWhats(E.cfg.whatsapp, 'Olá! Preciso remarcar/cancelar meu horário.')}" target="_blank" rel="noopener">chame no WhatsApp</a>.</p>` : '');
+      return `<div class="meu" data-id="${a.id}"><div class="dia"><small>${DIAS_CURTO[dt.getDay()]}</small><b>${dt.getDate()}</b><small>${MESES[dt.getMonth()].slice(0, 3)}</small></div>
+        <div style="flex:1;min-width:0"><b>${esc(a.servico)}</b><div class="muted">às ${hhmm(a.inicio)}</div>
+          ${codigos[a.id] ? `<div class="meu-acoes"><button class="link" data-cancelar style="color:var(--verm);min-height:36px">Cancelar</button></div>` : ''}
+        </div></div>`;
+    }).join('') + (E.cfg.whatsapp ? `<p class="small muted center">${algumSemCodigo ? 'Agendamentos feitos em outro celular só podem ser cancelados pelo WhatsApp. ' : ''}Para remarcar, <a href="${linkWhats(E.cfg.whatsapp, 'Olá! Preciso remarcar meu horário.')}" target="_blank" rel="noopener">chame no WhatsApp</a>.</p>` : '');
+
+    $('#lista-meus').onclick = async e => {
+      const card = e.target.closest('.meu');
+      if (!card) return;
+      const acoes = card.querySelector('.meu-acoes');
+      if (e.target.closest('[data-cancelar]')) {
+        acoes.innerHTML = `<span class="small" style="font-weight:700">Cancelar este horário?</span>
+          <div style="display:flex;gap:8px;margin-top:6px"><button class="btn btn-perigo btn-sm" data-sim>Sim, cancelar</button><button class="btn btn-secundario btn-sm" data-nao>Não</button></div>`;
+      } else if (e.target.closest('[data-nao]')) {
+        acoes.innerHTML = `<button class="link" data-cancelar style="color:var(--verm);min-height:36px">Cancelar</button>`;
+      } else if (e.target.closest('[data-sim]')) {
+        const b = e.target.closest('[data-sim]'); b.disabled = true; b.textContent = 'Cancelando…';
+        const id = card.dataset.id;
+        const { error } = await sb.rpc('en_cancelar', { p_id: id, p_codigo: lerCodigos()[id] });
+        if (error) { toast(erroMsg(error), 'erro'); b.disabled = false; b.textContent = 'Sim, cancelar'; return; }
+        toast('Agendamento cancelado');
+        E.slots = null; // horários mudaram
+        buscar();
+      }
+    };
   }
 }
 

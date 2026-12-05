@@ -92,6 +92,14 @@ function ouvirNovos() {
       S.clientes = null;
       if (S.aba === 'agenda') renderAgenda();
     })
+    .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'en_agendamentos' }, p => {
+      const a = p.new;
+      if (a.status === 'cancelado' && a.cancelado_pela_cliente) {
+        toast(`Cancelado pela cliente: ${a.servico_nome} · ${dataCurta(a.data)} ${hhmm(a.inicio)}`);
+        navigator.vibrate?.([30, 60, 30]);
+      }
+      if (S.aba === 'agenda' && !pilha.length) renderAgenda();
+    })
     .subscribe();
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible' && S.aba === 'agenda' && !pilha.length) renderAgenda();
@@ -378,7 +386,7 @@ function listaDia(ags, hor, bloqueios, exc) {
         <div class="hora"><b>${hhmm(a.inicio)}</b><small>até ${hhmm(a.fim)}</small></div>
         <div class="info"><b>${esc(a.cliente?.nome || 'Cliente')}</b><span>${esc(a.servico_nome)} · ${brl(a.preco)}</span>
           ${a.obs ? `<span style="font-style:italic">“${esc(a.obs)}”</span>` : ''}
-          ${a.status !== 'confirmado' ? `<span class="tag ${a.status}">${rotStatus(a.status)}</span>` : ''}</div>
+          ${a.status !== 'confirmado' ? `<span class="tag ${a.status}">${a.cancelado_pela_cliente && a.status === 'cancelado' ? 'Cancelado pela cliente' : rotStatus(a.status)}</span>` : ''}</div>
         ${ICON.chev}</button>`;
     } else if (it.tipo === 'livre') {
       html += `<button class="livre-faixa" style="width:100%" data-livre="${it.ini}"><span>Livre · ${it.ini}–${it.fim}</span><b style="color:var(--rosa-escuro)">+ agendar</b></button>`;
@@ -404,7 +412,7 @@ function detalheAgendamento(a) {
         <div><span>Quando</span><b>${dataLonga(a.data)}<br>${hhmm(a.inicio)} – ${hhmm(a.fim)}</b></div>
         <div><span>Valor</span><b>${brl(a.preco)}</b></div>
         <div><span>Telefone</span><b>${esc(mascaraTelefone(tel))}</b></div>
-        <div><span>Situação</span><b><span class="tag ${a.status}" style="margin:0">${rotStatus(a.status)}</span></b></div>
+        <div><span>Situação</span><b><span class="tag ${a.status}" style="margin:0">${a.cancelado_pela_cliente && a.status === 'cancelado' ? 'Cancelado pela cliente' : rotStatus(a.status)}</span></b></div>
         ${a.obs ? `<div><span>Obs.</span><b>${esc(a.obs)}</b></div>` : ''}
       </div>
       <div class="acoes-grade">
@@ -929,7 +937,7 @@ async function renderAjustes() {
     <div class="secao-titulo"><h2>Notificações</h2></div>
     <div class="card" id="card-push">
       <div style="display:flex;align-items:center;gap:12px">
-        <div style="flex:1"><b>Resumo das 8h</b><div class="small muted">Todo dia às 8:00: quantos agendamentos há no dia. Toque para abrir a agenda.</div></div>
+        <div style="flex:1"><b>Notificações no celular</b><div class="small muted">Resumo todo dia às 8:00 e aviso na hora quando uma cliente agenda ou cancela.</div></div>
         <label class="switch"><input type="checkbox" id="push-switch" disabled><span></span></label>
       </div>
       <p class="small" id="push-status" style="margin:12px 0 0;color:var(--ink-2)">Verificando…</p>
@@ -1042,7 +1050,7 @@ async function configurarPush(email) {
     sw.checked = !!(sub && salvo && Notification.permission === 'granted');
     teste.hidden = !sw.checked;
     if (Notification.permission === 'denied') status('As notificações estão bloqueadas para este site. Libere nas configurações do navegador/celular e volte aqui.', 'var(--verm)');
-    else status(sw.checked ? '✅ Ativado neste celular. Você recebe o resumo todo dia às 8h.' : 'Desativado neste celular.');
+    else status(sw.checked ? '✅ Ativado neste celular: resumo às 8h, novos agendamentos e cancelamentos.' : 'Desativado neste celular.');
   };
   await atualizar();
 

@@ -292,3 +292,11 @@ select cron.schedule('en-resumo-8h', '0 11 * * *', $$
       'x-cron-token', (select cron_token from public.en_push_config where id = 1)),
     body := '{"acao":"diario"}'::jsonb, timeout_milliseconds := 60000)
 $$);
+
+-- ===== Cancelamento pela cliente + aviso de novo/cancelado =====
+-- (versão completa de en_agendar, en_meus_agendamentos e en_cancelar aplicada na migration
+--  "emilly_nails_eventos_e_cancelamento" do Supabase)
+alter table public.en_agendamentos add column if not exists codigo uuid not null default gen_random_uuid();
+alter table public.en_agendamentos add column if not exists cancelado_pela_cliente boolean not null default false;
+-- Gatilho en_agendamentos_aviso -> função en_avisar_evento(): quando uma cliente (não a administradora)
+-- agenda ou cancela, chama a Edge Function en-notificacoes com {acao:'evento', tipo:'novo'|'cancelado', id}.
