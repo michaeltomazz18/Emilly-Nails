@@ -74,6 +74,39 @@ export function toast(msg, tipo = 'ok') {
   setTimeout(() => t.remove(), 3700);
 }
 
+// ---------- Logo do salão (personalizável no painel) ----------
+const CHAVE_LOGO = 'emillynails:logo';
+export function logoGuardada() { try { return localStorage.getItem(CHAVE_LOGO) || ''; } catch { return ''; } }
+export function aplicarLogo(url) {
+  try { url ? localStorage.setItem(CHAVE_LOGO, url) : localStorage.removeItem(CHAVE_LOGO); } catch {}
+  document.querySelectorAll('.logo-mark').forEach(el => {
+    if (el.dataset.padrao === undefined) el.dataset.padrao = el.innerHTML;
+    if (url) {
+      el.classList.add('custom');
+      el.innerHTML = `<img src="${esc(url)}" alt="Logo" onerror="this.closest('.logo-mark').classList.remove('custom');this.closest('.logo-mark').innerHTML=this.closest('.logo-mark').dataset.padrao">`;
+    } else {
+      el.classList.remove('custom');
+      el.innerHTML = el.dataset.padrao;
+    }
+  });
+  const icone = document.querySelector('link[rel="icon"]');
+  if (icone) { icone.href = url || 'assets/icone.svg'; url ? icone.removeAttribute('type') : icone.setAttribute('type', 'image/svg+xml'); }
+  const apple = document.querySelector('link[rel="apple-touch-icon"]');
+  if (apple) apple.href = url || 'assets/icone-180.png';
+}
+
+// Visualizar foto em tela cheia (toque para fechar)
+export function verFoto(url, legenda = '') {
+  const el = document.createElement('div');
+  el.className = 'lightbox';
+  el.innerHTML = `<img src="${esc(url)}" alt="${esc(legenda)}">${legenda ? `<p>${esc(legenda)}</p>` : ''}<button aria-label="Fechar">✕</button>`;
+  const fechar = () => { el.remove(); document.removeEventListener('keydown', esc_); };
+  const esc_ = e => { if (e.key === 'Escape') fechar(); };
+  el.onclick = fechar;
+  document.addEventListener('keydown', esc_);
+  document.body.appendChild(el);
+}
+
 export function erroMsg(e) {
   const m = e?.message || String(e);
   if (/Failed to fetch|NetworkError/i.test(m)) return 'Sem conexão. Verifique sua internet e tente de novo.';

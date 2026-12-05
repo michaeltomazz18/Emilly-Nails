@@ -1,8 +1,10 @@
 import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
 import {
   $, $$, esc, brl, hhmm, duracaoTxt, hojeISO, addDias, parseISO, dataLonga, DIAS_CURTO, MESES,
-  soDigitos, mascaraTelefone, linkWhats, toast, erroMsg
+  soDigitos, mascaraTelefone, linkWhats, toast, erroMsg, aplicarLogo, logoGuardada, verFoto
 } from './util.js';
+
+aplicarLogo(logoGuardada()); // mostra a última logo conhecida sem "piscar" a padrão
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false } });
 
@@ -47,6 +49,7 @@ async function carregarInicio() {
   }
   E.cfg = cfg.data;
   E.servicos = sv.data;
+  aplicarLogo(E.cfg.logo_url || '');
 
   const nome = E.cfg.nome || 'Emilly Nails';
   const partes = nome.split(' ');
@@ -57,8 +60,9 @@ async function carregarInicio() {
   if (E.cfg.aviso) { $('#aviso').hidden = false; $('#aviso').textContent = E.cfg.aviso; }
 
   $('#vitrine').innerHTML = E.servicos.length ? E.servicos.map(s => `
-    <button class="vitrine-item" style="width:100%;text-align:left" data-sv="${s.id}">
-      <div><b>${esc(s.nome)}</b><span>${duracaoTxt(s.duracao_min)}${s.descricao ? ' · ' + esc(s.descricao) : ''}</span></div>
+    <button class="vitrine-item" style="width:100%;text-align:left;align-items:center" data-sv="${s.id}">
+      ${s.foto_url ? `<img class="foto-mini" src="${esc(s.foto_url)}" alt="" loading="lazy" data-foto="${s.id}">` : ''}
+      <div style="flex:1;min-width:0"><b>${esc(s.nome)}</b><span>${duracaoTxt(s.duracao_min)}${s.descricao ? ' · ' + esc(s.descricao) : ''}</span></div>
       <div class="preco">${brl(s.preco)}</div>
     </button>`).join('') : `<div class="vazio">Nenhum serviço disponível no momento.</div>`;
 
@@ -71,6 +75,8 @@ async function carregarInicio() {
 }
 
 $('#vitrine').addEventListener('click', e => {
+  const f = e.target.closest('[data-foto]');
+  if (f) { const s = E.servicos.find(x => x.id === f.dataset.foto); return verFoto(s.foto_url, s.nome); }
   const b = e.target.closest('[data-sv]');
   if (!b) return;
   E.servico = E.servicos.find(s => s.id === b.dataset.sv);
@@ -141,11 +147,11 @@ function base({ resumo = '', botao = 'Continuar', ativo = false, acao = null, oc
 function passoServico() {
   corpo().innerHTML = `
     <h3>O que vamos fazer?</h3>
-    <p class="sub">Toque no serviço desejado.</p>
+    <p class="sub">Toque no serviço desejado${E.servicos.some(s => s.foto_url) ? ' (ou na foto para ampliar)' : ''}.</p>
     <div class="servicos">
       ${E.servicos.map(s => `
         <button class="servico ${E.servico?.id === s.id ? 'sel' : ''}" data-id="${s.id}">
-          <span class="check"></span>
+          ${s.foto_url ? `<img class="foto-mini" src="${esc(s.foto_url)}" alt="Foto de ${esc(s.nome)}" loading="lazy" data-foto="${s.id}">` : '<span class="check"></span>'}
           <span class="info">
             <b>${esc(s.nome)}</b>
             ${s.descricao ? `<span class="desc">${esc(s.descricao)}</span>` : ''}
@@ -160,7 +166,9 @@ function passoServico() {
     acao: () => ir(2),
   });
   atualizarBase();
-  corpo().querySelectorAll('.servico').forEach(b => b.addEventListener('click', () => {
+  corpo().querySelectorAll('.servico').forEach(b => b.addEventListener('click', e => {
+    const f = e.target.closest('[data-foto]');
+    if (f) { const s = E.servicos.find(x => x.id === f.dataset.foto); return verFoto(s.foto_url, s.nome); } // tocar na foto só amplia
     const novo = E.servicos.find(s => s.id === b.dataset.id);
     if (E.servico?.id !== novo.id) { E.data = null; E.hora = null; }
     E.servico = novo;

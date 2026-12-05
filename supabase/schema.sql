@@ -300,3 +300,16 @@ alter table public.en_agendamentos add column if not exists codigo uuid not null
 alter table public.en_agendamentos add column if not exists cancelado_pela_cliente boolean not null default false;
 -- Gatilho en_agendamentos_aviso -> função en_avisar_evento(): quando uma cliente (não a administradora)
 -- agenda ou cancela, chama a Edge Function en-notificacoes com {acao:'evento', tipo:'novo'|'cancelado', id}.
+
+-- ===== Fotos dos serviços e logo personalizada =====
+alter table public.en_servicos add column if not exists foto_url text;
+alter table public.en_config add column if not exists logo_url text;  -- null = logo original
+-- Bucket público "emilly-nails" (pastas servicos/ e logo/), até 5 MB, JPG/PNG/WebP.
+-- Qualquer um vê as imagens; só administradoras (en_is_admin) enviam, alteram ou apagam.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('emilly-nails', 'emilly-nails', true, 5242880, array['image/jpeg','image/png','image/webp'])
+on conflict (id) do nothing;
+create policy en_storage_ver on storage.objects for select to authenticated using (bucket_id = 'emilly-nails' and public.en_is_admin());
+create policy en_storage_enviar on storage.objects for insert to authenticated with check (bucket_id = 'emilly-nails' and public.en_is_admin());
+create policy en_storage_alterar on storage.objects for update to authenticated using (bucket_id = 'emilly-nails' and public.en_is_admin()) with check (bucket_id = 'emilly-nails' and public.en_is_admin());
+create policy en_storage_apagar on storage.objects for delete to authenticated using (bucket_id = 'emilly-nails' and public.en_is_admin());

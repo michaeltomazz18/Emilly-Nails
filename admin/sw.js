@@ -1,5 +1,5 @@
 // Service worker do painel: permite instalar como app e receber as notificações das 8h.
-const CACHE = 'emilly-admin-v2';
+const CACHE = 'emilly-admin-v3';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 
@@ -23,7 +23,7 @@ self.addEventListener('push', e => {
     body: m.corpo || 'Venha conferir!',
     tag: m.tag || 'en',
     renotify: true,
-    icon: 'assets/icone-192.png',
+    icon: m.icone || 'assets/icone-192.png',
     badge: 'assets/icone-192.png',
     data: { url: new URL(m.url || './#agenda', self.registration.scope).href },
   }));

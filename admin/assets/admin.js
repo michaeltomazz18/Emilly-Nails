@@ -1,10 +1,60 @@
 import { SUPABASE_URL, SUPABASE_KEY, ADMIN_DOMINIO, SITE_CLIENTES } from './config.js';
 import {
   $, $$, esc, brl, hhmm, duracaoTxt, hojeISO, addDias, parseISO, toISO, dataLonga, dataCurta,
-  DIAS, DIAS_CURTO, MESES, soDigitos, mascaraTelefone, linkWhats, toast, erroMsg
+  DIAS, DIAS_CURTO, MESES, soDigitos, mascaraTelefone, linkWhats, toast, erroMsg, aplicarLogo, logoGuardada, verFoto
 } from './util.js';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+aplicarLogo(logoGuardada());
+sb.from('en_config').select('logo_url').eq('id', 1).single().then(({ data }) => { if (data) aplicarLogo(data.logo_url || ''); });
+
+// ---------- Imagens (fotos de serviço e logo) ----------
+const BUCKET = 'emilly-nails';
+async function carregarBitmap(file) {
+  try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); }
+  catch {
+    return await new Promise((ok, erro) => {
+      const img = new Image();
+      img.onload = () => ok(img);
+      img.onerror = () => erro(new Error('Não foi possível ler essa imagem. Tente uma foto em JPG ou PNG.'));
+      img.src = URL.createObjectURL(file);
+    });
+  }
+}
+// Reduz o tamanho no próprio celular antes de enviar (fotos grandes ficam leves)
+async function comprimir(file, max, tipo) {
+  const img = await carregarBitmap(file);
+  const w = img.width, h = img.height, k = Math.min(1, max / Math.max(w, h));
+  const c = document.createElement('canvas');
+  c.width = Math.round(w * k); c.height = Math.round(h * k);
+  const ctx = c.getContext('2d');
+  if (tipo === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
+  ctx.drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, tipo, 0.85));
+  if (!blob) throw new Error('Falha ao preparar a imagem.');
+  return blob;
+}
+async function enviarImagem(file, pasta, { max = 1200, tipo = 'image/jpeg' } = {}) {
+  if (!file.type.startsWith('image/')) throw new Error('Escolha um arquivo de imagem.');
+  const blob = await comprimir(file, max, tipo);
+  const ext = blob.type === 'image/png' ? 'png' : blob.type === 'image/webp' ? 'webp' : 'jpg';
+  const caminho = `${pasta}/${crypto.randomUUID ? crypto.randomUUID() : Date.now()}.${ext}`;
+  const { error } = await sb.storage.from(BUCKET).upload(caminho, blob, { contentType: blob.type, cacheControl: '31536000', upsert: false });
+  if (error) throw error;
+  return sb.storage.from(BUCKET).getPublicUrl(caminho).data.publicUrl;
+}
+async function apagarImagem(url) {
+  const caminho = url && url.split(`/${BUCKET}/`)[1];
+  if (caminho) await sb.storage.from(BUCKET).remove([decodeURIComponent(caminho)]).catch(() => {});
+}
+function escolherImagem() {
+  return new Promise(res => {
+    const i = document.createElement('input');
+    i.type = 'file'; i.accept = 'image/*';
+    i.onchange = () => res(i.files[0] || null);
+    i.click();
+  });
+}
 
 const S = {
   aba: 'agenda',
@@ -766,6 +816,7 @@ async function renderServicos() {
   titulo('Serviços', `${data.filter(s => s.ativo).length} ativo(s) no site`);
   conteudo().innerHTML = data.length ? `<div class="lista">${data.map(s => `
     <button class="item ${s.ativo ? '' : 'inativo'}" data-s="${s.id}">
+      ${s.foto_url ? `<img class="foto-mini" style="width:48px;height:48px;border-radius:12px" src="${esc(s.foto_url)}" alt="" loading="lazy">` : ''}
       <div class="info"><b>${esc(s.nome)}</b><span>${duracaoTxt(s.duracao_min)}${s.ativo ? '' : ' · oculto do site'}</span></div>
       <div class="dir">${brl(s.preco)}</div>${ICON.chev}</button>`).join('')}</div>
     <p class="small muted center" style="margin-top:14px">A ordem da lista é a mesma que as clientes veem.</p>`
@@ -774,9 +825,21 @@ async function renderServicos() {
 }
 
 function formServico(s) {
+  let foto = s?.foto_url || null;     // foto atual no formulário
+  const enviadas = [];                // fotos enviadas nesta edição (para limpar se não salvar)
+  let salvo = false;
   const el = abrirSheet({
     titulo: s ? 'Editar serviço' : 'Novo serviço',
     corpo: `
+      <div class="campo"><span>Foto de amostra <span class="muted" style="font-weight:400">(opcional)</span></span>
+        <div class="foto-editor">
+          <button type="button" class="previa" id="s-previa"></button>
+          <div class="botoes">
+            <button type="button" class="btn btn-secundario btn-sm" id="s-foto-trocar"></button>
+            <button type="button" class="btn btn-perigo btn-sm" id="s-foto-remover">Remover foto</button>
+          </div>
+        </div>
+      </div>
       <label class="campo"><span>Nome</span><input id="s-nome" value="${esc(s?.nome || '')}" placeholder="Ex.: Alongamento em fibra"></label>
       <label class="campo"><span>Descrição curta</span><input id="s-desc" value="${esc(s?.descricao || '')}" placeholder="Aparece para as clientes"></label>
       <div class="linha">
@@ -791,22 +854,54 @@ function formServico(s) {
       ${s ? `<div class="center"><button class="link" style="color:var(--verm)" id="s-excluir">Excluir serviço</button></div>` : ''}`,
     base: `<button class="btn btn-primario" id="s-salvar">Salvar</button>`,
   });
+
+  const previa = $('#s-previa', el), trocar = $('#s-foto-trocar', el), remover = $('#s-foto-remover', el);
+  const desenharFoto = () => {
+    previa.innerHTML = foto ? `<img src="${esc(foto)}" alt="">` : '📷<br>Sem foto';
+    trocar.textContent = foto ? 'Trocar foto' : 'Adicionar foto';
+    remover.hidden = !foto;
+  };
+  desenharFoto();
+  const escolher = async () => {
+    const file = await escolherImagem();
+    if (!file) return;
+    trocar.disabled = true; trocar.textContent = 'Enviando…';
+    try { foto = await enviarImagem(file, 'servicos'); enviadas.push(foto); }
+    catch (e) { toast(erroMsg(e), 'erro'); }
+    trocar.disabled = false; desenharFoto();
+  };
+  trocar.onclick = escolher;
+  previa.onclick = () => foto ? verFoto(foto, $('#s-nome', el).value) : escolher();
+  remover.onclick = () => { foto = null; desenharFoto(); };
+  // se fechar sem salvar, apaga as fotos que foram enviadas à toa
+  new MutationObserver((_, obs) => {
+    if (el.isConnected) return;
+    obs.disconnect();
+    if (!salvo) enviadas.forEach(apagarImagem);
+  }).observe(document.body, { childList: true });
+
   $('#s-salvar', el).onclick = async () => {
     const r = {
       nome: $('#s-nome', el).value.trim(), descricao: $('#s-desc', el).value.trim(),
       preco: Number($('#s-preco', el).value || 0), duracao_min: parseInt($('#s-dur', el).value, 10),
       ordem: parseInt($('#s-ordem', el).value || '0', 10), ativo: $('#s-ativo', el).checked,
+      foto_url: foto,
     };
     if (!r.nome) return toast('Informe o nome do serviço.', 'erro');
     if (!(r.duracao_min >= 5)) return toast('Duração mínima de 5 minutos.', 'erro');
     const { error } = s ? await sb.from('en_servicos').update(r).eq('id', s.id) : await sb.from('en_servicos').insert(r);
     if (error) return toast(erroMsg(error), 'erro');
+    salvo = true;
+    // limpa fotos que não ficaram em uso
+    [s?.foto_url, ...enviadas].filter(u => u && u !== foto).forEach(apagarImagem);
     toast('Serviço salvo'); fecharTodas(); renderServicos();
   };
   $('#s-excluir', el)?.addEventListener('click', async () => {
     if (!await confirmar(`Excluir <b>${esc(s.nome)}</b>? Os agendamentos antigos continuam com o nome do serviço. Se quiser só esconder do site, desligue “Disponível no site”.`, { ok: 'Excluir', perigo: true })) return;
     const { error } = await sb.from('en_servicos').delete().eq('id', s.id);
     if (error) return toast(erroMsg(error), 'erro');
+    salvo = true;
+    [s.foto_url, ...enviadas].forEach(apagarImagem);
     toast('Serviço excluído'); fecharTodas(); renderServicos();
   });
 }
@@ -943,6 +1038,17 @@ async function renderAjustes() {
       <p class="small" id="push-status" style="margin:12px 0 0;color:var(--ink-2)">Verificando…</p>
       <button class="btn btn-secundario btn-bloco btn-sm" id="push-teste" style="margin-top:12px" hidden>Enviar notificação de teste</button>
     </div>
+    <div class="secao-titulo"><h2>Logo</h2></div>
+    <div class="card">
+      <div class="foto-editor" style="margin-bottom:8px">
+        <div class="previa logo" id="logo-previa"></div>
+        <div class="botoes">
+          <button class="btn btn-primario btn-sm" id="logo-trocar">Trocar logo</button>
+          <button class="btn btn-secundario btn-sm" id="logo-padrao">Restaurar logo original</button>
+        </div>
+      </div>
+      <p class="small muted" style="margin:0">Aparece no topo do site das clientes, na tela de login do painel, na aba do navegador e nas notificações. Use de preferência uma imagem PNG com fundo transparente.</p>
+    </div>
     <div class="secao-titulo"><h2>Informações do salão</h2></div>
     <div class="card">
       <label class="campo"><span>Nome</span><input id="a-nome" value="${esc(c.nome)}"></label>
@@ -962,6 +1068,7 @@ async function renderAjustes() {
     </div>`;
 
   configurarPush(user?.email || '');
+  configurarLogo();
   const w = $('#a-whats'); w.oninput = () => { w.value = mascaraTelefone(w.value); };
   $('#a-salvar').onclick = async () => {
     const r = {
@@ -1010,6 +1117,42 @@ async function renderAjustes() {
     await sb.auth.signOut();
     if (S.canal) { sb.removeChannel(S.canal); S.canal = null; }
     mostrarLogin();
+  };
+}
+
+// ---------- Logo ----------
+const LOGO_PADRAO_HTML = '<svg width="54" height="54" viewBox="0 0 48 48" fill="none"><path d="M24 6c-5 0-8 5-8 11v15a8 8 0 0 0 16 0V17c0-6-3-11-8-11Z" fill="#f8e4e9" stroke="#8e3b52" stroke-width="2.4"/><path d="M19 16c0-3.5 2.2-6 5-6" stroke="#b8925a" stroke-width="2.4" stroke-linecap="round"/><path d="M16 26h16" stroke="#8e3b52" stroke-width="2.4"/></svg>';
+function configurarLogo() {
+  const previa = $('#logo-previa'), trocar = $('#logo-trocar'), padrao = $('#logo-padrao');
+  const desenhar = () => {
+    const url = S.cfg.logo_url;
+    previa.innerHTML = url ? `<img src="${esc(url)}" alt="Logo atual">` : LOGO_PADRAO_HTML;
+    padrao.hidden = !url;
+  };
+  desenhar();
+  const salvar = async (novo) => {
+    const antigo = S.cfg.logo_url;
+    const { error } = await sb.from('en_config').update({ logo_url: novo, atualizado_em: new Date().toISOString() }).eq('id', 1);
+    if (error) { if (novo) apagarImagem(novo); throw error; }
+    S.cfg.logo_url = novo;
+    if (antigo && antigo !== novo) apagarImagem(antigo);
+    aplicarLogo(novo || '');
+    desenhar();
+  };
+  trocar.onclick = async () => {
+    const file = await escolherImagem();
+    if (!file) return;
+    trocar.disabled = true; trocar.textContent = 'Enviando…';
+    try {
+      const url = await enviarImagem(file, 'logo', { max: 800, tipo: 'image/png' });
+      await salvar(url);
+      toast('Logo atualizada em todo o site');
+    } catch (e) { toast(erroMsg(e), 'erro'); }
+    trocar.disabled = false; trocar.textContent = 'Trocar logo';
+  };
+  padrao.onclick = async () => {
+    if (!await confirmar('Voltar para a logo original do Emilly Nails?', { ok: 'Restaurar' })) return;
+    try { await salvar(null); toast('Logo original restaurada'); } catch (e) { toast(erroMsg(e), 'erro'); }
   };
 }
 
