@@ -8,4 +8,4 @@ export const ADMIN_DOMINIO = 'emillynails.example.com';
 export const TZ = 'America/Fortaleza';
 
 // Link do site das clientes (preencha depois de publicar na Vercel) — aparece no painel para copiar/compartilhar
-export const SITE_CLIENTES = '';
+export const SITE_CLIENTES = 'https://emilly-nails.vercel.app/';
