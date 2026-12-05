@@ -1,0 +1,943 @@
+import { SUPABASE_URL, SUPABASE_KEY, ADMIN_DOMINIO, SITE_CLIENTES } from './config.js';
+import {
+  $, $$, esc, brl, hhmm, duracaoTxt, hojeISO, addDias, parseISO, toISO, dataLonga, dataCurta,
+  DIAS, DIAS_CURTO, MESES, soDigitos, mascaraTelefone, linkWhats, toast, erroMsg
+} from './util.js';
+
+const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+const S = {
+  aba: 'agenda',
+  dia: hojeISO(),
+  cfg: null,
+  semana: [],      // en_horarios_semana
+  servicos: [],
+  clientes: null,
+  busca: '',
+  canal: null,
+};
+
+const ICON = {
+  chev: '<svg class="chev" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 6l6 6-6 6"/></svg>',
+  esq: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>',
+  dir: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
+  mais: '<svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>',
+  x: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>',
+  cal: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>',
+};
+
+// =========================================================
+// Sessão
+// =========================================================
+async function iniciar() {
+  const { data: { session } } = await sb.auth.getSession();
+  if (session && await ehAdmin()) entrarApp();
+  else mostrarLogin();
+}
+async function ehAdmin() {
+  const { data, error } = await sb.rpc('en_is_admin');
+  return !error && data === true;
+}
+function mostrarLogin() {
+  $('#carregando').hidden = true;
+  $('#tela-app').hidden = true;
+  $('#tela-login').hidden = false;
+}
+$('#login-usuario').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#login-senha').focus(); } });
+$('#form-login').addEventListener('submit', async e => {
+  e.preventDefault();
+  const u = $('#login-usuario').value.trim().toLowerCase();
+  const senha = $('#login-senha').value;
+  if (!u || !senha) return;
+  const email = u.includes('@') ? u : `${u}@${ADMIN_DOMINIO}`;
+  const btn = $('#btn-entrar');
+  btn.disabled = true; btn.textContent = 'Entrando…'; $('#login-erro').textContent = '';
+  const { error } = await sb.auth.signInWithPassword({ email, password: senha });
+  if (!error && await ehAdmin()) { $('#login-senha').value = ''; entrarApp(); }
+  else {
+    if (!error) await sb.auth.signOut();
+    $('#login-erro').textContent = error ? erroMsg(error) : 'Este usuário não tem acesso ao painel.';
+  }
+  btn.disabled = false; btn.textContent = 'Entrar';
+});
+
+async function entrarApp() {
+  $('#carregando').hidden = true;
+  $('#tela-login').hidden = true;
+  $('#tela-app').hidden = false;
+  await carregarBase();
+  const h = location.hash.slice(1);
+  trocarAba(['agenda', 'clientes', 'servicos', 'horarios', 'ajustes'].includes(h) ? h : 'agenda');
+  ouvirNovos();
+}
+
+async function carregarBase() {
+  const [c, s, sv] = await Promise.all([
+    sb.from('en_config').select('*').eq('id', 1).single(),
+    sb.from('en_horarios_semana').select('*').order('dia_semana'),
+    sb.from('en_servicos').select('*').order('ordem').order('nome'),
+  ]);
+  if (c.error || s.error || sv.error) toast(erroMsg(c.error || s.error || sv.error), 'erro');
+  S.cfg = c.data; S.semana = s.data || []; S.servicos = sv.data || [];
+}
+
+// Avisa quando uma cliente agenda pelo site
+function ouvirNovos() {
+  if (S.canal) return;
+  S.canal = sb.channel('en-agendamentos')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'en_agendamentos' }, p => {
+      const a = p.new;
+      toast(`Novo agendamento: ${a.servico_nome} · ${dataCurta(a.data)} ${hhmm(a.inicio)}`);
+      navigator.vibrate?.([30, 60, 30]);
+      S.clientes = null;
+      if (S.aba === 'agenda') renderAgenda();
+    })
+    .subscribe();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && S.aba === 'agenda' && !pilha.length) renderAgenda();
+  });
+}
+
+// =========================================================
+// Abas
+// =========================================================
+$('#abas').addEventListener('click', e => {
+  const b = e.target.closest('.aba');
+  if (b) trocarAba(b.dataset.aba);
+});
+function trocarAba(aba) {
+  S.aba = aba;
+  history.replaceState(history.state, '', '#' + aba);
+  $$('.aba').forEach(b => b.classList.toggle('ativa', b.dataset.aba === aba));
+  $('#topo-acoes').innerHTML = '';
+  $('#topo-sub').textContent = '';
+  $('#fab').hidden = true;
+  $('#fab').onclick = null;
+  window.scrollTo(0, 0);
+  ({ agenda: renderAgenda, clientes: renderClientes, servicos: renderServicos, horarios: renderHorarios, ajustes: renderAjustes })[aba]();
+}
+function titulo(t, sub = '') {
+  $('#topo-titulo').firstChild.textContent = t;
+  $('#topo-sub').textContent = sub;
+}
+const conteudo = () => $('#conteudo');
+
+// =========================================================
+// Bottom sheet (com botão voltar do celular)
+// =========================================================
+const pilha = [];
+function abrirSheet({ titulo: t, corpo, base = '', aoAbrir }) {
+  const fundo = document.createElement('div');
+  fundo.className = 'sheet-fundo';
+  const el = document.createElement('div');
+  el.className = 'sheet';
+  el.setAttribute('role', 'dialog');
+  el.innerHTML = `<div class="sheet-alca"></div>
+    <div class="sheet-topo"><h3>${esc(t)}</h3><button class="btn-icone" data-fechar aria-label="Fechar">${ICON.x}</button></div>
+    <div class="sheet-corpo">${corpo}</div>${base ? `<div class="sheet-base">${base}</div>` : ''}`;
+  document.body.append(fundo, el);
+  document.body.style.overflow = 'hidden';
+  const item = { el, fundo };
+  pilha.push(item);
+  history.pushState({ sheet: pilha.length }, '');
+  fundo.onclick = () => history.back();
+  el.querySelector('[data-fechar]').onclick = () => history.back();
+  // arrastar a alça para baixo fecha
+  let y0 = null;
+  el.querySelector('.sheet-alca').parentElement.addEventListener('touchstart', e => { if (e.target.closest('.sheet-corpo')) return; y0 = e.touches[0].clientY; }, { passive: true });
+  el.addEventListener('touchmove', e => { if (y0 === null) return; const dy = e.touches[0].clientY - y0; if (dy > 0) el.style.transform = `translateY(${dy}px)`; }, { passive: true });
+  el.addEventListener('touchend', e => {
+    if (y0 === null) return;
+    const dy = e.changedTouches[0].clientY - y0; y0 = null;
+    if (dy > 110) history.back(); else el.style.transform = '';
+  });
+  el.addEventListener('focusin', e => { if (e.target.matches('input,textarea,select')) setTimeout(() => e.target.scrollIntoView({ block: 'center', behavior: 'smooth' }), 300); });
+  aoAbrir?.(el);
+  return el;
+}
+function removerTopo() {
+  const it = pilha.pop();
+  if (!it) return;
+  it.el.remove(); it.fundo.remove();
+  if (!pilha.length) document.body.style.overflow = '';
+}
+window.addEventListener('popstate', () => { if (pilha.length) removerTopo(); });
+function fecharSheet() { if (pilha.length) history.back(); }
+function fecharTodas() { const n = pilha.length; if (n) history.go(-n); }
+function aposFechar(fn, tentativas = 40) {
+  if (!pilha.length) return fn();
+  if (tentativas > 0) setTimeout(() => aposFechar(fn, tentativas - 1), 25);
+}
+
+function confirmar(msg, { ok = 'Confirmar', perigo = false } = {}) {
+  return new Promise(res => {
+    let resp = false;
+    const el = abrirSheet({
+      titulo: 'Confirmar',
+      corpo: `<p style="font-size:16px;margin:4px 0 8px">${msg}</p>`,
+      base: `<button class="btn btn-secundario" data-n>Voltar</button><button class="btn ${perigo ? 'btn-perigo' : 'btn-primario'}" data-s>${esc(ok)}</button>`,
+    });
+    el.querySelector('[data-n]').onclick = () => history.back();
+    el.querySelector('[data-s]').onclick = () => { resp = true; history.back(); };
+    const obs = new MutationObserver(() => { if (!el.isConnected) { obs.disconnect(); res(resp); } });
+    obs.observe(document.body, { childList: true });
+  });
+}
+
+// =========================================================
+// AGENDA
+// =========================================================
+function inicioSemana(iso) { const d = parseISO(iso); return addDias(iso, -d.getDay()); }
+
+function horarioDoDia(iso, excecao) {
+  if (excecao) return excecao.fechado ? null : { abre: hhmm(excecao.abre), fecha: hhmm(excecao.fecha), especial: true };
+  const w = S.semana.find(x => x.dia_semana === parseISO(iso).getDay());
+  if (!w || !w.ativo) return null;
+  return { abre: hhmm(w.abre), fecha: hhmm(w.fecha), pausa: w.pausa_inicio && w.pausa_fim ? [hhmm(w.pausa_inicio), hhmm(w.pausa_fim)] : null };
+}
+
+async function renderAgenda() {
+  titulo('Agenda', '');
+  $('#topo-acoes').innerHTML = `<button class="btn-icone" id="ir-hoje" aria-label="Hoje">${ICON.cal}</button><button class="btn-icone" id="menu-dia" aria-label="Opções do dia">${ICON.mais}</button>`;
+  $('#ir-hoje').onclick = () => { S.dia = hojeISO(); renderAgenda(); };
+  $('#menu-dia').onclick = () => menuDia();
+  $('#fab').hidden = false;
+  $('#fab').onclick = () => formAgendamento({ data: S.dia });
+
+  const ini = inicioSemana(S.dia), fim = addDias(ini, 6);
+  const hoje = hojeISO();
+  const mesIni = S.dia.slice(0, 8) + '01';
+  const mesFim = toISO(new Date(parseISO(mesIni).getFullYear(), parseISO(mesIni).getMonth() + 1, 0, 12));
+
+  if (!conteudo().querySelector('#agenda-wrap')) {
+    conteudo().innerHTML = `<div id="agenda-wrap"><div class="stats">${'<div class="stat skeleton" style="height:62px"></div>'.repeat(3)}</div><div class="skeleton" style="height:56px;margin-bottom:12px"></div><div class="skeleton" style="height:90px;margin-bottom:10px"></div><div class="skeleton" style="height:90px"></div></div>`;
+  }
+
+  const [ag, ex, bl, mes, hj] = await Promise.all([
+    sb.from('en_agendamentos').select('*, cliente:en_clientes(id,nome,telefone)').gte('data', ini).lte('data', fim).order('inicio'),
+    sb.from('en_excecoes').select('*').gte('data', ini).lte('data', fim),
+    sb.from('en_bloqueios').select('*').gte('data', ini).lte('data', fim).order('inicio'),
+    sb.from('en_agendamentos').select('preco,status').gte('data', mesIni).lte('data', mesFim).in('status', ['confirmado', 'concluido']),
+    sb.from('en_agendamentos').select('id', { count: 'exact', head: true }).eq('data', hoje).in('status', ['confirmado', 'concluido']),
+  ]);
+  const erro = ag.error || ex.error || bl.error || mes.error;
+  if (erro) { conteudo().innerHTML = `<div class="vazio"><b>Erro ao carregar</b>${esc(erroMsg(erro))}</div>`; return; }
+  if (S.aba !== 'agenda') return;
+
+  const ativos = ag.data.filter(a => a.status !== 'cancelado');
+  const doDia = ag.data.filter(a => a.data === S.dia);
+  const excDia = ex.data.find(e => e.data === S.dia);
+  const blDia = bl.data.filter(b => b.data === S.dia);
+  const hor = horarioDoDia(S.dia, excDia);
+  const totalMes = mes.data.reduce((s, a) => s + Number(a.preco), 0);
+  const recDia = doDia.filter(a => a.status !== 'cancelado' && a.status !== 'faltou').reduce((s, a) => s + Number(a.preco), 0);
+
+  const dSel = parseISO(S.dia);
+  titulo('Agenda', `${MESES[dSel.getMonth()]} ${dSel.getFullYear()}`);
+
+  const semanaHtml = Array.from({ length: 7 }, (_, i) => {
+    const d = addDias(ini, i), dt = parseISO(d);
+    const tem = ativos.some(a => a.data === d);
+    return `<button class="${d === S.dia ? 'sel' : ''} ${d === hoje ? 'hoje' : ''} ${tem ? 'tem' : ''}" data-d="${d}">${DIAS_CURTO[i]}<b>${dt.getDate()}</b><span class="pontos"></span></button>`;
+  }).join('');
+
+  conteudo().innerHTML = `<div id="agenda-wrap">
+    <div class="stats">
+      <div class="stat"><small>Hoje</small><b>${hj.count ?? 0}</b></div>
+      <div class="stat"><small>Semana</small><b>${ativos.length}</b></div>
+      <div class="stat"><small>Mês (previsto)</small><b>${brl(totalMes).replace(',00', '')}</b></div>
+    </div>
+    <div class="dia-nav">
+      <button class="btn-icone" data-nav="-7" aria-label="Semana anterior">${ICON.esq}</button>
+      <label class="meio" style="position:relative;cursor:pointer">
+        <b>${S.dia === hoje ? 'Hoje, ' : ''}${dataLonga(S.dia)}</b>
+        <small>${doDia.filter(a => a.status !== 'cancelado').length} agendamento(s)${recDia ? ' · ' + brl(recDia) : ''}</small>
+        <input type="date" id="pick-dia" value="${S.dia}">
+      </label>
+      <button class="btn-icone" data-nav="7" aria-label="Próxima semana">${ICON.dir}</button>
+    </div>
+    <div class="semana" id="semana">${semanaHtml}</div>
+    <div id="lista-dia">${listaDia(doDia, hor, blDia, excDia)}</div>
+  </div>`;
+
+  $$('[data-nav]').forEach(b => b.onclick = () => { S.dia = addDias(S.dia, +b.dataset.nav); renderAgenda(); });
+  $('#semana').onclick = e => { const b = e.target.closest('[data-d]'); if (b) { S.dia = b.dataset.d; renderAgenda(); } };
+  const pick = $('#pick-dia');
+  pick.closest('label').onclick = e => { e.preventDefault(); try { pick.showPicker(); } catch { pick.focus(); pick.click(); } };
+  pick.onchange = () => { if (pick.value) { S.dia = pick.value; renderAgenda(); } };
+
+  $('#lista-dia').onclick = e => {
+    const c = e.target.closest('[data-ag]');
+    if (c) return detalheAgendamento(doDia.find(a => a.id === c.dataset.ag));
+    const l = e.target.closest('[data-livre]');
+    if (l) return formAgendamento({ data: S.dia, inicio: l.dataset.livre });
+    const b = e.target.closest('[data-bl]');
+    if (b) return removerBloqueio(blDia.find(x => x.id === b.dataset.bl));
+  };
+
+  // deslizar para o lado troca o dia
+  const lista = $('#agenda-wrap');
+  let t0 = null;
+  lista.addEventListener('touchstart', e => { t0 = { x: e.touches[0].clientX, y: e.touches[0].clientY }; }, { passive: true });
+  lista.addEventListener('touchend', e => {
+    if (!t0) return;
+    const dx = e.changedTouches[0].clientX - t0.x, dy = e.changedTouches[0].clientY - t0.y; t0 = null;
+    if (Math.abs(dx) > 70 && Math.abs(dy) < 45) { S.dia = addDias(S.dia, dx < 0 ? 1 : -1); renderAgenda(); }
+  }, { passive: true });
+}
+
+function listaDia(ags, hor, bloqueios, exc) {
+  let html = '';
+  if (exc) html += `<div class="aviso" style="margin:0 0 12px">${exc.fechado ? '🔒 Dia fechado' : `⭐ Horário especial: ${hhmm(exc.abre)}–${hhmm(exc.fecha)}`}${exc.motivo ? ' · ' + esc(exc.motivo) : ''}</div>`;
+  else if (!hor) html += `<div class="aviso" style="margin:0 0 12px">Dia sem expediente (configurado em Horários).</div>`;
+
+  // monta a linha do tempo: agendamentos, bloqueios, pausa e faixas livres
+  const ocupados = [
+    ...ags.filter(a => a.status !== 'cancelado').map(a => ({ ini: hhmm(a.inicio), fim: hhmm(a.fim), tipo: 'ag', a })),
+    ...bloqueios.map(b => ({ ini: hhmm(b.inicio), fim: hhmm(b.fim), tipo: 'bl', b })),
+  ];
+  if (hor?.pausa) ocupados.push({ ini: hor.pausa[0], fim: hor.pausa[1], tipo: 'pausa' });
+  ocupados.sort((x, y) => x.ini.localeCompare(y.ini));
+
+  const itens = [];
+  let cursor = hor?.abre || null;
+  const minDur = Math.min(...S.servicos.filter(s => s.ativo).map(s => s.duracao_min), 999);
+  const min = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+  for (const o of ocupados) {
+    if (cursor && hor && min(o.ini) - min(cursor) >= minDur && o.ini <= hor.fecha) itens.push({ tipo: 'livre', ini: cursor, fim: o.ini });
+    itens.push(o);
+    if (!cursor || o.fim > cursor) cursor = o.fim;
+  }
+  if (hor && cursor && min(hor.fecha) - min(cursor) >= minDur) itens.push({ tipo: 'livre', ini: cursor, fim: hor.fecha });
+  // cancelados ao final
+  ags.filter(a => a.status === 'cancelado').forEach(a => itens.push({ tipo: 'ag', a }));
+
+  if (!itens.length) html += `<div class="vazio"><b>Nenhum agendamento</b>Toque no + para adicionar.</div>`;
+  for (const it of itens) {
+    if (it.tipo === 'ag') {
+      const a = it.a;
+      html += `<button class="ag ${a.status}" data-ag="${a.id}">
+        <div class="hora"><b>${hhmm(a.inicio)}</b><small>até ${hhmm(a.fim)}</small></div>
+        <div class="info"><b>${esc(a.cliente?.nome || 'Cliente')}</b><span>${esc(a.servico_nome)} · ${brl(a.preco)}</span>
+          ${a.obs ? `<span style="font-style:italic">“${esc(a.obs)}”</span>` : ''}
+          ${a.status !== 'confirmado' ? `<span class="tag ${a.status}">${rotStatus(a.status)}</span>` : ''}</div>
+        ${ICON.chev}</button>`;
+    } else if (it.tipo === 'livre') {
+      html += `<button class="livre-faixa" style="width:100%" data-livre="${it.ini}"><span>Livre · ${it.ini}–${it.fim}</span><b style="color:var(--rosa-escuro)">+ agendar</b></button>`;
+    } else if (it.tipo === 'bl') {
+      html += `<button class="livre-faixa" style="width:100%;background:#f4efed" data-bl="${it.b.id}"><span>🚫 Bloqueado · ${it.ini}–${it.fim}${it.b.motivo ? ' · ' + esc(it.b.motivo) : ''}</span><b>remover</b></button>`;
+    } else if (it.tipo === 'pausa') {
+      html += `<div class="livre-faixa" style="background:#f7f1ee"><span>☕ Pausa · ${it.ini}–${it.fim}</span></div>`;
+    }
+  }
+  return html;
+}
+const rotStatus = s => ({ confirmado: 'Confirmado', concluido: 'Concluído', cancelado: 'Cancelado', faltou: 'Faltou' }[s]);
+
+function detalheAgendamento(a) {
+  const tel = a.cliente?.telefone || '';
+  const nome1 = (a.cliente?.nome || '').split(' ')[0];
+  const lembrete = `Olá, ${nome1}! Passando para confirmar seu horário na ${S.cfg?.nome || 'Emilly Nails'}: ${a.servico_nome}, ${dataLonga(a.data)} às ${hhmm(a.inicio)}. Posso confirmar? 💅`;
+  const el = abrirSheet({
+    titulo: a.cliente?.nome || 'Agendamento',
+    corpo: `
+      <div class="det">
+        <div><span>Serviço</span><b>${esc(a.servico_nome)}</b></div>
+        <div><span>Quando</span><b>${dataLonga(a.data)}<br>${hhmm(a.inicio)} – ${hhmm(a.fim)}</b></div>
+        <div><span>Valor</span><b>${brl(a.preco)}</b></div>
+        <div><span>Telefone</span><b>${esc(mascaraTelefone(tel))}</b></div>
+        <div><span>Situação</span><b><span class="tag ${a.status}" style="margin:0">${rotStatus(a.status)}</span></b></div>
+        ${a.obs ? `<div><span>Obs.</span><b>${esc(a.obs)}</b></div>` : ''}
+      </div>
+      <div class="acoes-grade">
+        <a class="btn btn-whats" href="${linkWhats(tel, lembrete)}" target="_blank" rel="noopener">WhatsApp</a>
+        <a class="btn btn-secundario" href="tel:+55${soDigitos(tel)}">Ligar</a>
+        ${a.status !== 'concluido' ? `<button class="btn btn-secundario" data-st="concluido">✅ Concluído</button>` : ''}
+        ${a.status !== 'faltou' ? `<button class="btn btn-secundario" data-st="faltou">⚠️ Faltou</button>` : ''}
+        ${a.status !== 'confirmado' ? `<button class="btn btn-secundario" data-st="confirmado">↩️ Reativar</button>` : ''}
+        ${a.status !== 'cancelado' ? `<button class="btn btn-perigo" data-st="cancelado">Cancelar</button>` : ''}
+      </div>
+      <button class="btn btn-secundario btn-bloco" data-editar>Editar / remarcar</button>
+      <div class="center" style="margin-top:8px"><button class="link" style="color:var(--verm)" data-excluir>Excluir agendamento</button></div>`,
+  });
+  el.querySelectorAll('[data-st]').forEach(b => b.onclick = async () => {
+    const st = b.dataset.st;
+    if (st === 'cancelado' && !await confirmar('Cancelar este agendamento? O horário volta a ficar livre para as clientes.', { ok: 'Cancelar horário', perigo: true })) return;
+    const { error } = await sb.from('en_agendamentos').update({ status: st }).eq('id', a.id);
+    if (error) return toast(erroMsg(error), 'erro');
+    toast(`Marcado como ${rotStatus(st).toLowerCase()}`);
+    fecharTodas(); renderAgenda();
+  });
+  el.querySelector('[data-editar]').onclick = () => formAgendamento({ editar: a });
+  el.querySelector('[data-excluir]').onclick = async () => {
+    if (!await confirmar('Excluir de vez este agendamento? Isso não pode ser desfeito. (Para liberar o horário mantendo o histórico, use “Cancelar”.)', { ok: 'Excluir', perigo: true })) return;
+    const { error } = await sb.from('en_agendamentos').delete().eq('id', a.id);
+    if (error) return toast(erroMsg(error), 'erro');
+    toast('Agendamento excluído'); fecharTodas(); renderAgenda();
+  };
+}
+
+async function carregarClientes(forcar = false) {
+  if (S.clientes && !forcar) return S.clientes;
+  const { data, error } = await sb.from('en_clientes').select('*, agendamentos:en_agendamentos(data,status,preco)').order('nome');
+  if (error) { toast(erroMsg(error), 'erro'); return []; }
+  S.clientes = data;
+  return data;
+}
+
+async function formAgendamento({ data, inicio, editar, cliente } = {}) {
+  const a = editar;
+  const servAtivos = S.servicos.filter(s => s.ativo || s.id === a?.servico_id);
+  if (!servAtivos.length) return toast('Cadastre um serviço primeiro (aba Serviços).', 'erro');
+  const el = abrirSheet({
+    titulo: a ? 'Editar agendamento' : 'Novo agendamento',
+    corpo: `
+      <form id="f-ag" novalidate autocomplete="off">
+        ${a ? `<div class="det" style="margin-bottom:16px"><div><span>Cliente</span><b>${esc(a.cliente?.nome)}</b></div></div>` : `
+        <label class="campo"><span>Nome da cliente</span>
+          <input id="ag-nome" autocapitalize="words" placeholder="Digite para buscar ou cadastrar" required></label>
+        <div id="sugestoes" class="lista" style="margin:-8px 0 16px" hidden></div>
+        <label class="campo"><span>Telefone</span>
+          <input id="ag-tel" type="tel" inputmode="tel" placeholder="(85) 99999-9999"></label>`}
+        <label class="campo"><span>Serviço</span>
+          <select id="ag-serv">${servAtivos.map(s => `<option value="${s.id}" ${s.id === a?.servico_id ? 'selected' : ''}>${esc(s.nome)} — ${brl(s.preco)} · ${duracaoTxt(s.duracao_min)}</option>`).join('')}</select></label>
+        <div class="linha">
+          <label class="campo"><span>Data</span><input id="ag-data" type="date" value="${a?.data || data || S.dia}"></label>
+          <label class="campo"><span>Horário</span><input id="ag-hora" type="time" step="300" value="${a ? hhmm(a.inicio) : inicio || ''}"></label>
+        </div>
+        <div id="ag-livres" style="margin:-6px 0 16px"></div>
+        <div class="linha">
+          <label class="campo"><span>Valor (R$)</span><input id="ag-preco" type="number" inputmode="decimal" step="0.01" min="0" value="${a ? a.preco : ''}"></label>
+          <label class="campo"><span>Duração (min)</span><input id="ag-dur" type="number" inputmode="numeric" step="5" min="5" value=""></label>
+        </div>
+        <label class="campo"><span>Observação</span><textarea id="ag-obs" maxlength="300">${esc(a?.obs || '')}</textarea></label>
+      </form>`,
+    base: `<button class="btn btn-primario" id="ag-salvar">${a ? 'Salvar alterações' : 'Agendar'}</button>`,
+  });
+
+  const serv = $('#ag-serv', el), dataI = $('#ag-data', el), horaI = $('#ag-hora', el), preco = $('#ag-preco', el), dur = $('#ag-dur', el);
+  const durOriginal = a ? (+hhmm(a.fim).slice(0, 2) * 60 + +hhmm(a.fim).slice(3)) - (+hhmm(a.inicio).slice(0, 2) * 60 + +hhmm(a.inicio).slice(3)) : null;
+  const aplicaServ = (inicial) => {
+    const s = S.servicos.find(x => x.id === serv.value);
+    if (!(inicial && a)) preco.value = s.preco;
+    dur.value = inicial && a ? durOriginal : s.duracao_min;
+  };
+  aplicaServ(true);
+  serv.onchange = () => { aplicaServ(false); mostrarLivres(); };
+
+  async function mostrarLivres() {
+    const box = $('#ag-livres', el);
+    if (!dataI.value) { box.innerHTML = ''; return; }
+    box.innerHTML = '<small class="muted">Buscando horários livres…</small>';
+    const { data: livres, error } = await sb.rpc('en_horarios_livres', { p_servico: serv.value, p_de: dataI.value, p_ate: dataI.value });
+    if (error) { box.innerHTML = ''; return; }
+    const hs = livres.map(r => hhmm(r.inicio));
+    if (a && a.data === dataI.value) hs.unshift(hhmm(a.inicio));
+    const unicos = [...new Set(hs)].sort();
+    box.innerHTML = unicos.length
+      ? `<small class="muted" style="display:block;margin-bottom:6px">Livres neste dia (ou digite outro horário acima):</small><div class="horarios">${unicos.map(h => `<button type="button" class="horario ${h === horaI.value ? 'sel' : ''}" data-h="${h}" style="min-height:44px;font-size:15px">${h}</button>`).join('')}</div>`
+      : `<small class="muted">Sem horários livres pela agenda online neste dia — você ainda pode digitar um horário para encaixe.</small>`;
+    box.onclick = e => { const b = e.target.closest('[data-h]'); if (!b) return; horaI.value = b.dataset.h; $$('.horario', box).forEach(x => x.classList.toggle('sel', x === b)); };
+  }
+  dataI.onchange = mostrarLivres;
+  horaI.oninput = () => $$('#ag-livres .horario', el).forEach(x => x.classList.toggle('sel', x.dataset.h === horaI.value));
+  mostrarLivres();
+
+  // busca de clientes
+  let clienteSel = null;
+  if (!a) {
+    const nome = $('#ag-nome', el), tel = $('#ag-tel', el), sug = $('#sugestoes', el);
+    const lista = await carregarClientes();
+    nome.oninput = () => {
+      clienteSel = null;
+      const q = nome.value.trim().toLowerCase();
+      const qd = soDigitos(q);
+      const achados = q.length < 2 ? [] : lista.filter(c => c.nome.toLowerCase().includes(q) || (qd.length >= 3 && c.telefone.includes(qd))).slice(0, 5);
+      sug.hidden = !achados.length;
+      sug.innerHTML = achados.map(c => `<button type="button" class="item" data-c="${c.id}" style="min-height:52px;padding:10px 14px"><div class="avatar" style="width:34px;height:34px;font-size:13px">${iniciais(c.nome)}</div><div class="info"><b>${esc(c.nome)}</b><span>${esc(mascaraTelefone(c.telefone))}</span></div></button>`).join('');
+    };
+    sug.onclick = e => {
+      const b = e.target.closest('[data-c]'); if (!b) return;
+      clienteSel = lista.find(c => c.id === b.dataset.c);
+      nome.value = clienteSel.nome; tel.value = mascaraTelefone(clienteSel.telefone);
+      sug.hidden = true;
+    };
+    tel.oninput = () => { tel.value = mascaraTelefone(tel.value); clienteSel = null; };
+    if (cliente) { clienteSel = cliente; nome.value = cliente.nome; tel.value = mascaraTelefone(cliente.telefone); }
+    else setTimeout(() => nome.focus(), 350);
+  }
+
+  $('#ag-salvar', el).onclick = async () => {
+    const btn = $('#ag-salvar', el);
+    const s = S.servicos.find(x => x.id === serv.value);
+    const hora = horaI.value, d = dataI.value, duracao = +dur.value || s.duracao_min;
+    if (!d || !hora) return toast('Escolha data e horário.', 'erro');
+    const [h, m] = hora.split(':').map(Number);
+    const fimMin = h * 60 + m + duracao;
+    if (fimMin >= 24 * 60) return toast('O atendimento passaria da meia-noite.', 'erro');
+    const fim = `${String(Math.floor(fimMin / 60)).padStart(2, '0')}:${String(fimMin % 60).padStart(2, '0')}`;
+
+    let clienteId = a?.cliente_id;
+    if (!a) {
+      const nome = $('#ag-nome', el).value.trim().replace(/\s+/g, ' ');
+      const telD = soDigitos($('#ag-tel', el).value);
+      if (nome.length < 2) return toast('Informe o nome da cliente.', 'erro');
+      if (telD.length < 10) return toast('Informe o telefone com DDD.', 'erro');
+      clienteSel = clienteSel || S.clientes?.find(c => c.telefone === telD);
+      if (clienteSel) clienteId = clienteSel.id;
+    }
+
+    // conflito de horário
+    let q = sb.from('en_agendamentos').select('inicio,fim,servico_nome,cliente:en_clientes(nome)').eq('data', d).neq('status', 'cancelado').lt('inicio', fim).gt('fim', hora);
+    if (a) q = q.neq('id', a.id);
+    const { data: conf } = await q;
+    if (conf?.length) {
+      const c = conf[0];
+      if (!await confirmar(`Já existe <b>${esc(c.cliente?.nome)}</b> (${esc(c.servico_nome)}) das ${hhmm(c.inicio)} às ${hhmm(c.fim)}. Agendar mesmo assim?`, { ok: 'Agendar mesmo assim' })) return;
+    }
+
+    btn.disabled = true;
+    if (!a && !clienteId) {
+      const { data: nova, error } = await sb.from('en_clientes').insert({ nome: $('#ag-nome', el).value.trim().replace(/\s+/g, ' '), telefone: soDigitos($('#ag-tel', el).value) }).select().single();
+      if (error) { btn.disabled = false; return toast(erroMsg(error), 'erro'); }
+      clienteId = nova.id;
+    }
+    const reg = {
+      cliente_id: clienteId, servico_id: s.id, servico_nome: s.nome,
+      preco: preco.value === '' ? s.preco : Number(preco.value),
+      data: d, inicio: hora, fim, obs: $('#ag-obs', el).value.trim(),
+    };
+    const { error } = a
+      ? await sb.from('en_agendamentos').update(reg).eq('id', a.id)
+      : await sb.from('en_agendamentos').insert({ ...reg, status: 'confirmado' });
+    btn.disabled = false;
+    if (error) return toast(erroMsg(error), 'erro');
+    toast(a ? 'Agendamento atualizado' : 'Agendado!');
+    S.clientes = null;
+    S.dia = d;
+    fecharTodas();
+    if (S.aba === 'agenda') renderAgenda(); else trocarAba('agenda');
+  };
+}
+
+// Menu do dia: fechar, horário especial, bloquear
+async function menuDia() {
+  const { data: exc } = await sb.from('en_excecoes').select('*').eq('data', S.dia).maybeSingle();
+  const el = abrirSheet({
+    titulo: dataLonga(S.dia),
+    corpo: `<div class="lista">
+      <button class="item" data-op="bloquear"><div class="info"><b>🚫 Bloquear um horário</b><span>Ex.: compromisso das 14h às 16h</span></div>${ICON.chev}</button>
+      ${exc?.fechado ? '' : `<button class="item" data-op="fechar"><div class="info"><b>🔒 Fechar o dia inteiro</b><span>Folga, feriado, viagem…</span></div>${ICON.chev}</button>`}
+      <button class="item" data-op="especial"><div class="info"><b>⭐ Horário especial neste dia</b><span>Abrir em outro horário só nesta data</span></div>${ICON.chev}</button>
+      ${exc ? `<button class="item" data-op="normal"><div class="info"><b>↩️ Voltar ao horário normal</b><span>Remove ${exc.fechado ? 'o fechamento' : 'o horário especial'}</span></div>${ICON.chev}</button>` : ''}
+    </div>`,
+  });
+  el.onclick = async e => {
+    const op = e.target.closest('[data-op]')?.dataset.op;
+    if (!op) return;
+    if (op === 'bloquear') return formBloqueio(S.dia);
+    if (op === 'fechar' || op === 'especial') return formExcecao(S.dia, op === 'fechar');
+    if (op === 'normal') {
+      const { error } = await sb.from('en_excecoes').delete().eq('data', S.dia);
+      if (error) return toast(erroMsg(error), 'erro');
+      toast('Horário normal restaurado'); fecharTodas(); recarregarAtual();
+    }
+  };
+}
+function recarregarAtual() { if (S.aba === 'agenda') renderAgenda(); else if (S.aba === 'horarios') renderHorarios(); }
+
+function formBloqueio(data) {
+  const el = abrirSheet({
+    titulo: 'Bloquear horário',
+    corpo: `<p class="muted" style="margin-top:0">As clientes não conseguirão agendar nesse intervalo.</p>
+      <label class="campo"><span>Data</span><input id="b-data" type="date" value="${data || S.dia}"></label>
+      <div class="linha"><label class="campo"><span>De</span><input id="b-ini" type="time" step="300" value="12:00"></label>
+      <label class="campo"><span>Até</span><input id="b-fim" type="time" step="300" value="13:00"></label></div>
+      <label class="campo"><span>Motivo (só você vê)</span><input id="b-mot" placeholder="Ex.: médico"></label>`,
+    base: `<button class="btn btn-primario" id="b-salvar">Bloquear</button>`,
+  });
+  $('#b-salvar', el).onclick = async () => {
+    const r = { data: $('#b-data', el).value, inicio: $('#b-ini', el).value, fim: $('#b-fim', el).value, motivo: $('#b-mot', el).value.trim() };
+    if (!r.data || !r.inicio || !r.fim || r.fim <= r.inicio) return toast('Confira o intervalo.', 'erro');
+    const { error } = await sb.from('en_bloqueios').insert(r);
+    if (error) return toast(erroMsg(error), 'erro');
+    toast('Horário bloqueado'); fecharTodas(); recarregarAtual();
+  };
+}
+async function removerBloqueio(b) {
+  if (!b || !await confirmar(`Remover o bloqueio de ${hhmm(b.inicio)} às ${hhmm(b.fim)}?`, { ok: 'Remover' })) return;
+  const { error } = await sb.from('en_bloqueios').delete().eq('id', b.id);
+  if (error) return toast(erroMsg(error), 'erro');
+  toast('Bloqueio removido'); recarregarAtual();
+}
+
+function formExcecao(data, fechar) {
+  const el = abrirSheet({
+    titulo: fechar ? 'Fechar dia' : 'Horário especial',
+    corpo: `<label class="campo"><span>Data</span><input id="e-data" type="date" value="${data || S.dia}"></label>
+      ${fechar ? '' : `<div class="linha"><label class="campo"><span>Abre</span><input id="e-abre" type="time" step="300" value="09:00"></label>
+      <label class="campo"><span>Fecha</span><input id="e-fecha" type="time" step="300" value="14:00"></label></div>`}
+      <label class="campo"><span>Motivo (só você vê)</span><input id="e-mot" placeholder="${fechar ? 'Ex.: feriado' : 'Ex.: véspera de Natal'}"></label>
+      <p class="small muted">Agendamentos já marcados nessa data continuam valendo — confira na agenda.</p>`,
+    base: `<button class="btn btn-primario" id="e-salvar">${fechar ? 'Fechar dia' : 'Salvar'}</button>`,
+  });
+  $('#e-salvar', el).onclick = async () => {
+    const r = { data: $('#e-data', el).value, fechado: fechar, motivo: $('#e-mot', el).value.trim(), abre: null, fecha: null };
+    if (!fechar) { r.abre = $('#e-abre', el).value; r.fecha = $('#e-fecha', el).value; if (!r.abre || !r.fecha || r.fecha <= r.abre) return toast('Confira os horários.', 'erro'); }
+    if (!r.data) return toast('Escolha a data.', 'erro');
+    const { error } = await sb.from('en_excecoes').upsert(r);
+    if (error) return toast(erroMsg(error), 'erro');
+    toast(fechar ? 'Dia fechado' : 'Horário especial salvo'); fecharTodas(); recarregarAtual();
+  };
+}
+
+// =========================================================
+// CLIENTES
+// =========================================================
+const iniciais = n => esc(n.split(' ').filter(Boolean).slice(0, 2).map(p => p[0]).join('').toUpperCase());
+
+async function renderClientes() {
+  titulo('Clientes');
+  $('#fab').hidden = false;
+  $('#fab').onclick = () => formCliente();
+  conteudo().innerHTML = `<div class="busca"><input class="input" id="busca" type="search" placeholder="Buscar por nome ou telefone" value="${esc(S.busca)}" enterkeyhint="search"></div><div id="lista-cli"><div class="spinner"></div></div>`;
+  const lista = await carregarClientes(true);
+  if (S.aba !== 'clientes') return;
+  titulo('Clientes', `${lista.length} cadastrada(s)`);
+  const desenhar = () => {
+    const q = S.busca.trim().toLowerCase(), qd = soDigitos(q);
+    const f = lista.filter(c => !q || c.nome.toLowerCase().includes(q) || (qd && c.telefone.includes(qd)));
+    $('#lista-cli').innerHTML = f.length ? `<div class="lista">${f.map(c => {
+      const vis = c.agendamentos.filter(a => a.status === 'concluido');
+      const prox = c.agendamentos.filter(a => a.status === 'confirmado' && a.data >= hojeISO()).sort((x, y) => x.data.localeCompare(y.data))[0];
+      return `<button class="item" data-c="${c.id}"><div class="avatar">${iniciais(c.nome)}</div>
+        <div class="info"><b>${esc(c.nome)}</b><span>${esc(mascaraTelefone(c.telefone))}${prox ? ` · próximo ${dataCurta(prox.data)}` : ''}</span></div>
+        <div class="dir small" style="color:var(--ink-2);font-weight:700">${vis.length} visita${vis.length === 1 ? '' : 's'}</div></button>`;
+    }).join('')}</div>` : `<div class="vazio"><b>${q ? 'Nenhuma cliente encontrada' : 'Nenhuma cliente ainda'}</b>${q ? '' : 'Elas aparecem aqui quando agendam pelo site.'}</div>`;
+  };
+  desenhar();
+  $('#busca').oninput = e => { S.busca = e.target.value; desenhar(); };
+  $('#lista-cli').onclick = e => { const b = e.target.closest('[data-c]'); if (b) detalheCliente(lista.find(c => c.id === b.dataset.c)); };
+}
+
+async function detalheCliente(c) {
+  const { data: hist } = await sb.from('en_agendamentos').select('*').eq('cliente_id', c.id).order('data', { ascending: false }).order('inicio', { ascending: false }).limit(50);
+  const concl = (hist || []).filter(a => a.status === 'concluido');
+  const gasto = concl.reduce((s, a) => s + Number(a.preco), 0);
+  const faltas = (hist || []).filter(a => a.status === 'faltou').length;
+  const el = abrirSheet({
+    titulo: c.nome,
+    corpo: `
+      <div class="stats">
+        <div class="stat"><small>Visitas</small><b>${concl.length}</b></div>
+        <div class="stat"><small>Total gasto</small><b>${brl(gasto).replace(',00', '')}</b></div>
+        <div class="stat"><small>Faltas</small><b>${faltas}</b></div>
+      </div>
+      <div class="acoes-grade" style="margin-top:0">
+        <a class="btn btn-whats" href="${linkWhats(c.telefone, `Olá, ${c.nome.split(' ')[0]}!`)}" target="_blank" rel="noopener">WhatsApp</a>
+        <a class="btn btn-secundario" href="tel:+55${c.telefone}">Ligar</a>
+      </div>
+      <label class="campo"><span>Anotações sobre a cliente</span>
+        <textarea id="c-obs" placeholder="Preferências, alergias, formato de unha…">${esc(c.observacoes || '')}</textarea></label>
+      <div class="secao-titulo" style="margin-top:4px"><h2>Histórico</h2></div>
+      ${(hist || []).length ? `<div class="lista">${hist.map(a => `
+        <div class="item" style="min-height:56px"><div class="info"><b>${esc(a.servico_nome)}</b><span>${dataCurta(a.data)}/${a.data.slice(2, 4)} às ${hhmm(a.inicio)}</span></div>
+        <div style="text-align:right"><div class="dir">${brl(a.preco)}</div><span class="tag ${a.status}" style="margin-top:2px">${rotStatus(a.status)}</span></div></div>`).join('')}</div>`
+        : '<div class="vazio">Sem agendamentos.</div>'}
+      <div style="display:grid;gap:10px;margin-top:16px">
+        <button class="btn btn-secundario btn-bloco" data-agendar>Agendar para ela</button>
+        <button class="btn btn-secundario btn-bloco" data-editar>Editar nome / telefone</button>
+        <button class="link" style="color:var(--verm)" data-excluir>Excluir cliente</button>
+      </div>`,
+  });
+  const obs = $('#c-obs', el);
+  obs.onchange = async () => {
+    const { error } = await sb.from('en_clientes').update({ observacoes: obs.value.trim() }).eq('id', c.id);
+    if (error) toast(erroMsg(error), 'erro'); else { c.observacoes = obs.value.trim(); toast('Anotação salva'); }
+  };
+  el.querySelector('[data-agendar]').onclick = () => {
+    fecharTodas();
+    aposFechar(() => formAgendamento({ data: hojeISO(), cliente: c }));
+  };
+  el.querySelector('[data-editar]').onclick = () => formCliente(c);
+  el.querySelector('[data-excluir]').onclick = async () => {
+    if (!await confirmar(`Excluir <b>${esc(c.nome)}</b> e todo o histórico de agendamentos dela? Isso não pode ser desfeito.`, { ok: 'Excluir', perigo: true })) return;
+    const { error } = await sb.from('en_clientes').delete().eq('id', c.id);
+    if (error) return toast(erroMsg(error), 'erro');
+    toast('Cliente excluída'); fecharTodas(); renderClientes();
+  };
+}
+
+function formCliente(c) {
+  const el = abrirSheet({
+    titulo: c ? 'Editar cliente' : 'Nova cliente',
+    corpo: `<label class="campo"><span>Nome completo</span><input id="fc-nome" autocapitalize="words" value="${esc(c?.nome || '')}"></label>
+      <label class="campo"><span>Telefone</span><input id="fc-tel" type="tel" inputmode="tel" value="${esc(mascaraTelefone(c?.telefone || ''))}"></label>`,
+    base: `<button class="btn btn-primario" id="fc-salvar">Salvar</button>`,
+  });
+  const tel = $('#fc-tel', el);
+  tel.oninput = () => { tel.value = mascaraTelefone(tel.value); };
+  $('#fc-salvar', el).onclick = async () => {
+    const r = { nome: $('#fc-nome', el).value.trim().replace(/\s+/g, ' '), telefone: soDigitos(tel.value) };
+    if (r.nome.length < 2 || r.telefone.length < 10) return toast('Preencha nome e telefone com DDD.', 'erro');
+    const { error } = c ? await sb.from('en_clientes').update(r).eq('id', c.id) : await sb.from('en_clientes').insert(r);
+    if (error) return toast(/duplicate|unique/i.test(error.message) ? 'Já existe uma cliente com esse telefone.' : erroMsg(error), 'erro');
+    toast('Cliente salva'); fecharTodas(); renderClientes();
+  };
+}
+
+// =========================================================
+// SERVIÇOS
+// =========================================================
+async function renderServicos() {
+  titulo('Serviços');
+  $('#fab').hidden = false;
+  $('#fab').onclick = () => formServico();
+  const { data, error } = await sb.from('en_servicos').select('*').order('ordem').order('nome');
+  if (error) { conteudo().innerHTML = `<div class="vazio">${esc(erroMsg(error))}</div>`; return; }
+  S.servicos = data;
+  if (S.aba !== 'servicos') return;
+  titulo('Serviços', `${data.filter(s => s.ativo).length} ativo(s) no site`);
+  conteudo().innerHTML = data.length ? `<div class="lista">${data.map(s => `
+    <button class="item ${s.ativo ? '' : 'inativo'}" data-s="${s.id}">
+      <div class="info"><b>${esc(s.nome)}</b><span>${duracaoTxt(s.duracao_min)}${s.ativo ? '' : ' · oculto do site'}</span></div>
+      <div class="dir">${brl(s.preco)}</div>${ICON.chev}</button>`).join('')}</div>
+    <p class="small muted center" style="margin-top:14px">A ordem da lista é a mesma que as clientes veem.</p>`
+    : `<div class="vazio"><b>Nenhum serviço</b>Toque no + para cadastrar.</div>`;
+  conteudo().onclick = e => { const b = e.target.closest('[data-s]'); if (b && S.aba === 'servicos') formServico(data.find(s => s.id === b.dataset.s)); };
+}
+
+function formServico(s) {
+  const el = abrirSheet({
+    titulo: s ? 'Editar serviço' : 'Novo serviço',
+    corpo: `
+      <label class="campo"><span>Nome</span><input id="s-nome" value="${esc(s?.nome || '')}" placeholder="Ex.: Alongamento em fibra"></label>
+      <label class="campo"><span>Descrição curta</span><input id="s-desc" value="${esc(s?.descricao || '')}" placeholder="Aparece para as clientes"></label>
+      <div class="linha">
+        <label class="campo"><span>Valor (R$)</span><input id="s-preco" type="number" inputmode="decimal" step="0.01" min="0" value="${s?.preco ?? ''}"></label>
+        <label class="campo"><span>Duração (min)</span><input id="s-dur" type="number" inputmode="numeric" step="5" min="5" value="${s?.duracao_min ?? 60}"></label>
+      </div>
+      <label class="campo"><span>Posição na lista</span><input id="s-ordem" type="number" inputmode="numeric" value="${s?.ordem ?? (S.servicos.length + 1)}"><small>Menor número aparece primeiro.</small></label>
+      <div class="card" style="display:flex;align-items:center;gap:12px;box-shadow:none;border:1.5px solid var(--line)">
+        <div style="flex:1"><b>Disponível no site</b><div class="small muted">Desligue para esconder sem apagar.</div></div>
+        <label class="switch"><input type="checkbox" id="s-ativo" ${s?.ativo === false ? '' : 'checked'}><span></span></label>
+      </div>
+      ${s ? `<div class="center"><button class="link" style="color:var(--verm)" id="s-excluir">Excluir serviço</button></div>` : ''}`,
+    base: `<button class="btn btn-primario" id="s-salvar">Salvar</button>`,
+  });
+  $('#s-salvar', el).onclick = async () => {
+    const r = {
+      nome: $('#s-nome', el).value.trim(), descricao: $('#s-desc', el).value.trim(),
+      preco: Number($('#s-preco', el).value || 0), duracao_min: parseInt($('#s-dur', el).value, 10),
+      ordem: parseInt($('#s-ordem', el).value || '0', 10), ativo: $('#s-ativo', el).checked,
+    };
+    if (!r.nome) return toast('Informe o nome do serviço.', 'erro');
+    if (!(r.duracao_min >= 5)) return toast('Duração mínima de 5 minutos.', 'erro');
+    const { error } = s ? await sb.from('en_servicos').update(r).eq('id', s.id) : await sb.from('en_servicos').insert(r);
+    if (error) return toast(erroMsg(error), 'erro');
+    toast('Serviço salvo'); fecharTodas(); renderServicos();
+  };
+  $('#s-excluir', el)?.addEventListener('click', async () => {
+    if (!await confirmar(`Excluir <b>${esc(s.nome)}</b>? Os agendamentos antigos continuam com o nome do serviço. Se quiser só esconder do site, desligue “Disponível no site”.`, { ok: 'Excluir', perigo: true })) return;
+    const { error } = await sb.from('en_servicos').delete().eq('id', s.id);
+    if (error) return toast(erroMsg(error), 'erro');
+    toast('Serviço excluído'); fecharTodas(); renderServicos();
+  });
+}
+
+// =========================================================
+// HORÁRIOS
+// =========================================================
+async function renderHorarios() {
+  titulo('Horários', 'Quando as clientes podem agendar');
+  const hoje = hojeISO();
+  const [sem, ex, bl, cfg] = await Promise.all([
+    sb.from('en_horarios_semana').select('*').order('dia_semana'),
+    sb.from('en_excecoes').select('*').gte('data', hoje).order('data'),
+    sb.from('en_bloqueios').select('*').gte('data', hoje).order('data').order('inicio'),
+    sb.from('en_config').select('*').eq('id', 1).single(),
+  ]);
+  if (sem.error) { conteudo().innerHTML = `<div class="vazio">${esc(erroMsg(sem.error))}</div>`; return; }
+  if (S.aba !== 'horarios') return;
+  S.semana = sem.data; S.cfg = cfg.data;
+  const ordem = [1, 2, 3, 4, 5, 6, 0];
+
+  conteudo().innerHTML = `
+    <div class="secao-titulo"><h2>Semana padrão</h2></div>
+    <div class="card" id="semana-form">
+      ${ordem.map(i => { const w = sem.data.find(x => x.dia_semana === i); return `
+        <div class="dia-linha ${w.ativo ? '' : 'fechado'}" data-dia="${i}">
+          <div class="topo"><b>${DIAS[i]}</b>
+            <div style="display:flex;align-items:center;gap:10px"><span class="small muted" data-rot>${w.ativo ? 'Aberto' : 'Fechado'}</span>
+            <label class="switch"><input type="checkbox" data-k="ativo" ${w.ativo ? 'checked' : ''}><span></span></label></div></div>
+          <div class="horas">
+            <div><label>Abre</label><input type="time" step="300" data-k="abre" value="${hhmm(w.abre)}"></div>
+            <div><label>Fecha</label><input type="time" step="300" data-k="fecha" value="${hhmm(w.fecha)}"></div>
+            <div><label>Pausa de</label><input type="time" step="300" data-k="pausa_inicio" value="${hhmm(w.pausa_inicio)}"></div>
+            <div><label>até</label><input type="time" step="300" data-k="pausa_fim" value="${hhmm(w.pausa_fim)}"></div>
+          </div>
+        </div>`; }).join('')}
+      <button class="btn btn-primario btn-bloco" id="salvar-semana" style="margin-top:14px">Salvar semana</button>
+    </div>
+
+    <div class="secao-titulo"><h2>Folgas e datas especiais</h2></div>
+    <div class="acoes-grade" style="margin-top:0">
+      <button class="btn btn-secundario" id="add-fechar">🔒 Fechar um dia</button>
+      <button class="btn btn-secundario" id="add-bloq">🚫 Bloquear horário</button>
+    </div>
+    ${ex.data.length || bl.data.length ? `<div class="lista">
+      ${ex.data.map(e => `<div class="item"><div class="info"><b>${dataLonga(e.data)}</b><span>${e.fechado ? 'Fechado' : `Horário especial ${hhmm(e.abre)}–${hhmm(e.fecha)}`}${e.motivo ? ' · ' + esc(e.motivo) : ''}</span></div>
+        <button class="btn-icone" data-del-ex="${e.data}" aria-label="Remover">${ICON.x}</button></div>`).join('')}
+      ${bl.data.map(b => `<div class="item"><div class="info"><b>${dataLonga(b.data)}</b><span>Bloqueado ${hhmm(b.inicio)}–${hhmm(b.fim)}${b.motivo ? ' · ' + esc(b.motivo) : ''}</span></div>
+        <button class="btn-icone" data-del-bl="${b.id}" aria-label="Remover">${ICON.x}</button></div>`).join('')}
+    </div>` : `<div class="vazio">Nenhuma folga ou bloqueio programado.</div>`}
+    <p class="small muted" style="margin:10px 4px 0">Dica: na Agenda, o botão ⋯ faz isso direto no dia escolhido. Para abrir num dia fora do padrão, use “Horário especial” por lá.</p>
+
+    <div class="secao-titulo"><h2>Regras da agenda online</h2></div>
+    <div class="card">
+      <label class="campo"><span>Intervalo entre horários oferecidos</span>
+        <select id="r-int">${[15, 20, 30, 45, 60].map(v => `<option value="${v}" ${S.cfg.intervalo_min === v ? 'selected' : ''}>A cada ${v} min</option>`).join('')}</select>
+        <small>Ex.: 30 min → 09:00, 09:30, 10:00…</small></label>
+      <label class="campo"><span>Antecedência mínima</span>
+        <select id="r-ant">${[0, 1, 2, 3, 4, 6, 12, 24, 48].map(v => `<option value="${v}" ${S.cfg.antecedencia_min_horas === v ? 'selected' : ''}>${v === 0 ? 'Sem antecedência' : v + (v === 1 ? ' hora' : ' horas')}</option>`).join('')}</select>
+        <small>Evita agendamentos em cima da hora.</small></label>
+      <label class="campo"><span>Agenda aberta para os próximos</span>
+        <select id="r-dias">${[7, 14, 21, 30, 45, 60, 90].map(v => `<option value="${v}" ${S.cfg.dias_a_frente === v ? 'selected' : ''}>${v} dias</option>`).join('')}</select></label>
+      <button class="btn btn-primario btn-bloco" id="salvar-regras">Salvar regras</button>
+    </div>`;
+
+  $('#semana-form').addEventListener('change', e => {
+    if (e.target.dataset.k !== 'ativo') return;
+    const linha = e.target.closest('.dia-linha');
+    linha.classList.toggle('fechado', !e.target.checked);
+    linha.querySelector('[data-rot]').textContent = e.target.checked ? 'Aberto' : 'Fechado';
+  });
+  $('#salvar-semana').onclick = async () => {
+    const linhas = $$('.dia-linha', $('#semana-form')).map(l => {
+      const v = k => l.querySelector(`[data-k="${k}"]`);
+      return {
+        dia_semana: +l.dataset.dia, ativo: v('ativo').checked, abre: v('abre').value || '09:00', fecha: v('fecha').value || '18:00',
+        pausa_inicio: v('pausa_inicio').value || null, pausa_fim: v('pausa_fim').value || null,
+      };
+    });
+    for (const l of linhas) {
+      if (l.fecha <= l.abre) return toast(`${DIAS[l.dia_semana]}: o fechamento deve ser depois da abertura.`, 'erro');
+      if (!!l.pausa_inicio !== !!l.pausa_fim) return toast(`${DIAS[l.dia_semana]}: preencha início e fim da pausa (ou deixe ambos vazios).`, 'erro');
+      if (l.pausa_inicio && l.pausa_fim <= l.pausa_inicio) return toast(`${DIAS[l.dia_semana]}: confira a pausa.`, 'erro');
+    }
+    const { error } = await sb.from('en_horarios_semana').upsert(linhas);
+    if (error) return toast(erroMsg(error), 'erro');
+    S.semana = linhas; toast('Semana salva');
+  };
+  $('#salvar-regras').onclick = async () => {
+    const r = { intervalo_min: +$('#r-int').value, antecedencia_min_horas: +$('#r-ant').value, dias_a_frente: +$('#r-dias').value, atualizado_em: new Date().toISOString() };
+    const { error } = await sb.from('en_config').update(r).eq('id', 1);
+    if (error) return toast(erroMsg(error), 'erro');
+    Object.assign(S.cfg, r); toast('Regras salvas');
+  };
+  $('#add-fechar').onclick = () => formExcecao(hojeISO(), true);
+  $('#add-bloq').onclick = () => formBloqueio(hojeISO());
+  conteudo().onclick = async e => {
+    if (S.aba !== 'horarios') return;
+    const de = e.target.closest('[data-del-ex]')?.dataset.delEx;
+    const db = e.target.closest('[data-del-bl]')?.dataset.delBl;
+    if (de) {
+      if (!await confirmar(`Remover a exceção de ${dataLonga(de)}? O dia volta ao horário normal.`, { ok: 'Remover' })) return;
+      const { error } = await sb.from('en_excecoes').delete().eq('data', de);
+      if (error) return toast(erroMsg(error), 'erro');
+      toast('Removido'); renderHorarios();
+    } else if (db) {
+      removerBloqueio(bl.data.find(b => b.id === db));
+    }
+  };
+}
+
+// =========================================================
+// AJUSTES
+// =========================================================
+async function renderAjustes() {
+  titulo('Ajustes');
+  const { data: c } = await sb.from('en_config').select('*').eq('id', 1).single();
+  if (S.aba !== 'ajustes') return;
+  S.cfg = c;
+  const { data: { user } } = await sb.auth.getUser();
+  conteudo().innerHTML = `
+    ${SITE_CLIENTES ? `<div class="card">
+      <h3>Link para as clientes</h3>
+      <p class="muted small" style="margin-top:-6px">Coloque na bio do Instagram e mande no WhatsApp.</p>
+      <div class="input" style="display:flex;align-items:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-bottom:10px">${esc(SITE_CLIENTES)}</div>
+      <div class="acoes-grade" style="margin:0"><button class="btn btn-secundario" id="copiar">Copiar</button><button class="btn btn-primario" id="compartilhar">Compartilhar</button></div>
+    </div>` : ''}
+    <div class="secao-titulo"><h2>Informações do salão</h2></div>
+    <div class="card">
+      <label class="campo"><span>Nome</span><input id="a-nome" value="${esc(c.nome)}"></label>
+      <label class="campo"><span>Frase de apresentação</span><input id="a-slogan" value="${esc(c.slogan || '')}"></label>
+      <label class="campo"><span>WhatsApp do salão</span><input id="a-whats" type="tel" inputmode="tel" value="${esc(mascaraTelefone(c.whatsapp || ''))}" placeholder="(85) 99999-9999"><small>Usado nos botões “Avisar no WhatsApp” das clientes.</small></label>
+      <label class="campo"><span>Instagram</span><input id="a-insta" autocapitalize="none" value="${esc(c.instagram || '')}" placeholder="@emillynails"></label>
+      <label class="campo"><span>Endereço</span><input id="a-end" value="${esc(c.endereco || '')}" placeholder="Rua, número, bairro"></label>
+      <label class="campo"><span>Aviso no topo do site</span><textarea id="a-aviso" placeholder="Ex.: Fechado de 24 a 26/12. Boas festas!">${esc(c.aviso || '')}</textarea><small>Deixe vazio para não mostrar.</small></label>
+      <button class="btn btn-primario btn-bloco" id="a-salvar">Salvar</button>
+    </div>
+    <div class="secao-titulo"><h2>Conta</h2></div>
+    <div class="lista">
+      <div class="item"><div class="info"><b>Usuário</b><span>${esc((user?.email || '').replace('@' + ADMIN_DOMINIO, ''))}</span></div></div>
+      <button class="item" id="trocar-senha"><div class="info"><b>Trocar senha</b></div>${ICON.chev}</button>
+      <button class="item" id="instalar"><div class="info"><b>Adicionar à tela inicial</b><span>Abrir o painel como um app</span></div>${ICON.chev}</button>
+      <button class="item" id="sair"><div class="info"><b style="color:var(--verm)">Sair</b></div></button>
+    </div>`;
+
+  const w = $('#a-whats'); w.oninput = () => { w.value = mascaraTelefone(w.value); };
+  $('#a-salvar').onclick = async () => {
+    const r = {
+      nome: $('#a-nome').value.trim() || 'Emilly Nails', slogan: $('#a-slogan').value.trim(), whatsapp: soDigitos(w.value),
+      instagram: $('#a-insta').value.trim().replace(/^@/, ''), endereco: $('#a-end').value.trim(), aviso: $('#a-aviso').value.trim(),
+      atualizado_em: new Date().toISOString(),
+    };
+    const { error } = await sb.from('en_config').update(r).eq('id', 1);
+    if (error) return toast(erroMsg(error), 'erro');
+    Object.assign(S.cfg, r); toast('Informações salvas');
+  };
+  $('#copiar')?.addEventListener('click', async () => { try { await navigator.clipboard.writeText(SITE_CLIENTES); toast('Link copiado'); } catch { toast('Não foi possível copiar', 'erro'); } });
+  $('#compartilhar')?.addEventListener('click', async () => {
+    const texto = `Agende seu horário na ${S.cfg.nome} 💅`;
+    if (navigator.share) { try { await navigator.share({ title: S.cfg.nome, text: texto, url: SITE_CLIENTES }); } catch {} }
+    else window.open(`https://wa.me/?text=${encodeURIComponent(texto + ' ' + SITE_CLIENTES)}`, '_blank');
+  });
+  $('#trocar-senha').onclick = () => {
+    const el = abrirSheet({
+      titulo: 'Trocar senha',
+      corpo: `<label class="campo"><span>Nova senha</span><input id="ns1" type="password" autocomplete="new-password" minlength="6"></label>
+        <label class="campo"><span>Repita a nova senha</span><input id="ns2" type="password" autocomplete="new-password"></label>`,
+      base: `<button class="btn btn-primario" id="ns-ok">Salvar senha</button>`,
+    });
+    $('#ns-ok', el).onclick = async () => {
+      const a = $('#ns1', el).value, b = $('#ns2', el).value;
+      if (a.length < 6) return toast('Use pelo menos 6 caracteres.', 'erro');
+      if (a !== b) return toast('As senhas não conferem.', 'erro');
+      const { error } = await sb.auth.updateUser({ password: a });
+      if (error) return toast(erroMsg(error), 'erro');
+      toast('Senha alterada'); fecharSheet();
+    };
+  };
+  $('#instalar').onclick = () => {
+    if (window.__instalar) { window.__instalar.prompt(); return; }
+    const ios = /iphone|ipad|ipod/i.test(navigator.userAgent);
+    abrirSheet({
+      titulo: 'Adicionar à tela inicial',
+      corpo: ios
+        ? `<ol style="padding-left:20px;line-height:1.8"><li>Abra esta página no <b>Safari</b></li><li>Toque em <b>Compartilhar</b> (quadrado com seta ↑)</li><li>Escolha <b>Adicionar à Tela de Início</b></li></ol>`
+        : `<ol style="padding-left:20px;line-height:1.8"><li>No <b>Chrome</b>, toque no menu <b>⋮</b></li><li>Escolha <b>Adicionar à tela inicial</b> ou <b>Instalar app</b></li></ol>`,
+    });
+  };
+  $('#sair').onclick = async () => {
+    if (!await confirmar('Sair do painel neste aparelho?', { ok: 'Sair' })) return;
+    await sb.auth.signOut();
+    if (S.canal) { sb.removeChannel(S.canal); S.canal = null; }
+    mostrarLogin();
+  };
+}
+
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); window.__instalar = e; });
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+iniciar();
