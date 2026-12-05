@@ -286,7 +286,11 @@ a { color: var(--rosa-escuro); }
 
 /* Navegação de dia */
 .dia-nav { display: flex; align-items: center; gap: 6px; background: var(--card); border-radius: var(--radius); padding: 6px; box-shadow: var(--sombra); margin-bottom: 12px; }
-.dia-nav .meio { flex: 1; text-align: center; }
+.dia-nav { touch-action: pan-y; overflow: hidden; user-select: none; -webkit-user-select: none; }
+.dia-nav .meio { flex: 1; text-align: center; will-change: transform; }
+.dia-nav [data-nav] { flex: none; transition: transform .15s, color .15s; }
+.dia-nav .meio-janela { flex: 1; min-width: 0; overflow: hidden; }
+.dia-nav.puxando-esq [data-nav="-7"], .dia-nav.puxando-dir [data-nav="7"] { color: var(--rosa-escuro); transform: scale(1.15); }
 .dia-nav .meio b { display: block; font-size: 16px; }
 .dia-nav .meio small { color: var(--ink-2); font-size: 13px; }
 .dia-nav input[type=date] { position: absolute; opacity: 0; pointer-events: none; width: 0; }

@@ -319,11 +319,11 @@ async function renderAgenda() {
     </div>
     <div class="dia-nav">
       <button class="btn-icone" data-nav="-7" aria-label="Semana anterior">${ICON.esq}</button>
-      <label class="meio" style="position:relative;cursor:pointer">
+      <div class="meio-janela"><label class="meio" style="position:relative;cursor:pointer;display:block">
         <b>${S.dia === hoje ? 'Hoje, ' : ''}${dataLonga(S.dia)}</b>
         <small>${doDia.filter(a => a.status !== 'cancelado').length} agendamento(s)${recDia ? ' · ' + brl(recDia) : ''}</small>
         <input type="date" id="pick-dia" value="${S.dia}">
-      </label>
+      </label></div>
       <button class="btn-icone" data-nav="7" aria-label="Próxima semana">${ICON.dir}</button>
     </div>
     <div class="semana" id="semana">${semanaHtml}</div>
@@ -336,10 +336,15 @@ async function renderAgenda() {
     if (b && !b.classList.contains('sel')) mudarTurno(S.dia, b.dataset.turno, doDia, excDia);
   };
 
-  $$('[data-nav]').forEach(b => b.onclick = () => { S.dia = addDias(S.dia, +b.dataset.nav); renderAgenda(); });
+  $$('[data-nav]').forEach(b => b.onclick = () => trocarDiaAnimado(+b.dataset.nav > 0 ? 7 : -7));
   $('#semana').onclick = e => { const b = e.target.closest('[data-d]'); if (b) { S.dia = b.dataset.d; renderAgenda(); } };
   const pick = $('#pick-dia');
-  pick.closest('label').onclick = e => { e.preventDefault(); try { pick.showPicker(); } catch { pick.focus(); pick.click(); } };
+  pick.closest('label').onclick = e => {
+    e.preventDefault();
+    if (S.acabouDeArrastar) return; // um arraste não abre o calendário
+    try { pick.showPicker(); } catch { pick.focus(); pick.click(); }
+  };
+  arrastarDia($('.dia-nav'));
   pick.onchange = () => { if (pick.value) { S.dia = pick.value; renderAgenda(); } };
 
   $('#lista-dia').onclick = e => {
@@ -353,15 +358,86 @@ async function renderAgenda() {
     if (pp) return detalheProposta(S.propostas.find(x => x.id === pp.dataset.prop));
   };
 
-  // deslizar para o lado troca o dia
-  const lista = $('#agenda-wrap');
+  // deslizar na lista também troca o dia (o cartão da data tem o próprio arraste)
+  const lista = $('#lista-dia');
   let t0 = null;
   lista.addEventListener('touchstart', e => { t0 = { x: e.touches[0].clientX, y: e.touches[0].clientY }; }, { passive: true });
   lista.addEventListener('touchend', e => {
     if (!t0) return;
     const dx = e.changedTouches[0].clientX - t0.x, dy = e.changedTouches[0].clientY - t0.y; t0 = null;
-    if (Math.abs(dx) > 70 && Math.abs(dy) < 45) { S.dia = addDias(S.dia, dx < 0 ? 1 : -1); renderAgenda(); }
+    if (Math.abs(dx) > 70 && Math.abs(dy) < 45) trocarDiaAnimado(dx < 0 ? 1 : -1);
   }, { passive: true });
+}
+
+// ---------- Cartão da data: arrasta acompanhando o dedo ----------
+function arrastarDia(nav) {
+  if (!nav) return;
+  const meio = nav.querySelector('.meio');
+  let x0 = 0, y0 = 0, dx = 0, t0 = 0, modo = null; // modo: null (decidindo) | 'h' | 'v'
+  nav.addEventListener('touchstart', e => {
+    if (e.target.closest('[data-nav]')) { modo = 'v'; return; } // setas continuam sendo toque
+    x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; dx = 0; t0 = Date.now(); modo = null;
+    meio.style.transition = 'none';
+  }, { passive: true });
+  nav.addEventListener('touchmove', e => {
+    if (modo === 'v') return;
+    const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
+    if (!modo) {
+      if (Math.abs(mx) < 6 && Math.abs(my) < 6) return;
+      modo = Math.abs(mx) > Math.abs(my) ? 'h' : 'v';
+      if (modo === 'v') return;
+    }
+    e.preventDefault(); // é arraste para o lado: não rola a página
+    dx = mx;
+    const largura = nav.offsetWidth;
+    // segue o dedo, com leve resistência perto das bordas
+    const pos = dx / (1 + Math.abs(dx) / (largura * 1.2));
+    meio.style.transform = `translateX(${pos}px)`;
+    meio.style.opacity = String(1 - Math.min(Math.abs(pos) / largura, 0.7));
+    nav.classList.toggle('puxando-esq', dx > 0);
+    nav.classList.toggle('puxando-dir', dx < 0);
+  }, { passive: false });
+  const soltar = () => {
+    if (modo !== 'h') { modo = null; return; }
+    modo = null;
+    nav.classList.remove('puxando-esq', 'puxando-dir');
+    S.acabouDeArrastar = true; setTimeout(() => { S.acabouDeArrastar = false; }, 350);
+    const rapido = Math.abs(dx) > 25 && Date.now() - t0 < 250; // "peteleco" rápido também troca
+    if (Math.abs(dx) > nav.offsetWidth * 0.22 || rapido) trocarDiaAnimado(dx < 0 ? 1 : -1, true);
+    else {
+      meio.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1), opacity .22s';
+      meio.style.transform = 'translateX(0)';
+      meio.style.opacity = '1';
+    }
+  };
+  nav.addEventListener('touchend', soltar);
+  nav.addEventListener('touchcancel', soltar);
+}
+
+// Sai pelo lado arrastado, entra o novo dia pelo outro lado
+function trocarDiaAnimado(dias, doArraste = false) {
+  const meio = $('.dia-nav .meio');
+  const novo = addDias(S.dia, dias);
+  if (!meio || matchMedia('(prefers-reduced-motion: reduce)').matches) { S.dia = novo; renderAgenda(); return; }
+  const dir = dias > 0 ? 1 : -1, largura = meio.offsetWidth || 240;
+  meio.style.transition = `transform ${doArraste ? '.14s' : '.16s'} ease-in, opacity .14s`;
+  meio.style.transform = `translateX(${-dir * largura * 0.7}px)`;
+  meio.style.opacity = '0';
+  navigator.vibrate?.(6);
+  setTimeout(() => {
+    S.dia = novo;
+    const b = meio.querySelector('b'), sm = meio.querySelector('small');
+    if (b) b.textContent = `${novo === hojeISO() ? 'Hoje, ' : ''}${dataLonga(novo)}`;
+    if (sm) sm.textContent = 'Carregando…';
+    $$('#semana [data-d]').forEach(x => x.classList.toggle('sel', x.dataset.d === novo));
+    meio.style.transition = 'none';
+    meio.style.transform = `translateX(${dir * largura * 0.7}px)`;
+    void meio.offsetWidth; // aplica a posição inicial antes de animar
+    meio.style.transition = 'transform .24s cubic-bezier(.2,.8,.2,1), opacity .2s';
+    meio.style.transform = 'translateX(0)';
+    meio.style.opacity = '1';
+    renderAgenda();
+  }, doArraste ? 140 : 160);
 }
 
 // ---------- Expediente do dia: normal, só manhã, só tarde, folga ----------
