@@ -90,11 +90,19 @@ async function diario() {
   return { inscricoes: r.inscricoes, enviados: r.enviados, falhas: r.falhas };
 }
 
-async function evento(tipo: string, id: string) {
+async function evento(tipo: string, id: string, extra: any = {}) {
   const a = falhar(await admin.from("en_agendamentos").select("data,inicio,servico_nome,status,cliente:en_clientes(nome)").eq("id", id).maybeSingle()).data as any;
   if (!a) return { ignorado: "nao_encontrado" };
   const nome = a.cliente?.nome || "Cliente";
   const quando = `${dataTxt(a.data)} às ${a.inicio.slice(0, 5)}`;
+  if (tipo === "proposta_aceita" || tipo === "proposta_recusada") {
+    const antes = extra.data_antiga ? `${dataTxt(String(extra.data_antiga))} às ${String(extra.inicio_antigo).slice(0, 5)}` : "";
+    const msg = tipo === "proposta_aceita"
+      ? { titulo: "Adiantamento aceito ⏩", corpo: `${nome} aceitou adiantar: ${a.servico_nome}\nAgora: ${quando}${antes ? ` (antes ${antes})` : ""}`, tag: `en-pr-${id}`, url: "./#agenda" }
+      : { titulo: "Cliente manteve o horário", corpo: `${nome} preferiu não adiantar.\nContinua: ${quando} — o horário oferecido foi liberado.`, tag: `en-pr-${id}`, url: "./#agenda" };
+    const r = await enviarParaTodos(msg);
+    return { inscricoes: r.inscricoes, enviados: r.enviados, falhas: r.falhas };
+  }
   const msg = tipo === "cancelado"
     ? { titulo: "Agendamento cancelado ❌", corpo: `${nome} cancelou: ${a.servico_nome}\n${quando} — o horário ficou livre.`, tag: `en-ev-${id}`, url: "./#agenda" }
     : { titulo: "Novo agendamento 💅", corpo: `${nome} · ${a.servico_nome}\n${quando}`, tag: `en-ev-${id}`, url: "./#agenda" };
@@ -112,7 +120,7 @@ Deno.serve(async (req) => {
       const c = await chaves();
       if (token !== c.cron_token) return json({ erro: "nao_autorizado" }, 401);
       if (corpo.acao === "diario") return json(await diario());
-      if (corpo.acao === "evento" && ["novo", "cancelado"].includes(corpo.tipo)) return json(await evento(corpo.tipo, String(corpo.id)));
+      if (corpo.acao === "evento" && ["novo", "cancelado", "proposta_aceita", "proposta_recusada"].includes(corpo.tipo)) return json(await evento(corpo.tipo, String(corpo.id), corpo));
       return json({ erro: "acao" }, 400);
     }
     // Chamadas do painel: só administradoras

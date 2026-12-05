@@ -123,6 +123,23 @@ function montar(tipo: string, a: any, cfg: any, extra: any = {}) {
        <p style="font-size:14px;color:#6f5b60">Se o novo horário não for bom para você, fale com a gente.</p>${zap}`),
     calendario: true,
   };
+  if (tipo === "proposta") {
+    const p = extra.proposta;
+    const novo = `${dataLonga(p.data)} às ${hhmm(p.inicio)}`;
+    const link = `${SITE}${SITE.includes("?") ? "&" : "?"}proposta=${p.token}`;
+    const [ey, em, ed] = String(p.expira).slice(0, 10).split("-");
+    const expira = `${ed}/${em} às ${String(p.expira).slice(11, 16)}`;
+    return {
+      assunto: `Quer adiantar seu horário para ${novo}? ⏩`,
+      html: layout(cfg, `${primeiro}, abriu um horário mais cedo! ⏩`,
+        `<p style="margin:0 0 6px;color:#6f5b60">Quer adiantar seu atendimento de <b>${esc(a.servico_nome)}</b>?</p>
+         ${tabela([["Seu horário atual", `<s style="color:#a3939a">${esc(dataLonga(a.data))} às ${hhmm(a.inicio)}</s>`], ["Novo horário", `<span style="color:#8e3b52">${esc(novo)}</span>`]])}
+         ${botao(link + "&r=sim", "Sim, quero adiantar")}
+         ${botao(link + "&r=nao", "Prefiro manter meu horário", "#6f5b60")}
+         <p style="font-size:13px;color:#6f5b60;margin:14px 0 0">O novo horário fica reservado para você até <b>${expira}</b>. Se não responder, seu horário atual continua mantido normalmente.</p>`),
+      calendario: false,
+    };
+  }
   // cancelamento
   return {
     assunto: `Agendamento cancelado: ${quando}`,
@@ -181,6 +198,17 @@ Deno.serve(async (req) => {
       const cfgPush = falhar(await admin.from("en_push_config").select("cron_token").eq("id", 1).single()).data;
       if (token !== cfgPush.cron_token) return json({ erro: "nao_autorizado" }, 401);
       if (corpo.acao === "lembretes") return json(await lembretes());
+      if (corpo.acao === "proposta") {
+        const p = falhar(await admin.from("en_propostas").select("*").eq("id", String(corpo.id)).maybeSingle()).data;
+        if (!p || p.status !== "pendente") return json({ ignorado: "proposta_inativa" });
+        const { a, cfg } = await carregar(p.agendamento_id);
+        if (!a) return json({ ignorado: "nao_encontrado" });
+        const [y, m, d] = p.data.split("-").map(Number);
+        const [hh, mm] = p.inicio.split(":").map(Number);
+        const exp = new Date(Date.UTC(y, m - 1, d, hh - 1, mm)); // 1h antes, no horário local
+        const expira = `${exp.toISOString().slice(0, 10)}T${exp.toISOString().slice(11, 16)}`;
+        return json(await enviar("proposta", a, cfg, { proposta: { ...p, expira } }));
+      }
       if (["confirmacao", "cancelamento", "remarcacao"].includes(corpo.acao)) {
         const { a, cfg } = await carregar(String(corpo.id));
         if (!a) return json({ ignorado: "nao_encontrado" });

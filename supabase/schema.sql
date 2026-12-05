@@ -320,3 +320,11 @@ alter table public.en_agendamentos add column if not exists lembrete_enviado boo
 -- en_agendar ganhou o parâmetro p_email (opcional). Gatilho BEFORE en_agendamentos_email -> en_avisar_email()
 -- chama a Edge Function en-emails (confirmacao | cancelamento | remarcacao) quando a cliente tem e-mail.
 -- Cron "en-lembrete-vespera" às 13h UTC (10h Fortaleza) chama {acao:'lembretes'}.
+
+-- ===== Adiantar horário =====
+-- Tabela en_propostas (pendente | aceita | recusada | retirada), vale até 1h antes do horário proposto.
+-- Horários de propostas pendentes ficam reservados (en_slots, usado por en_horarios_livres).
+-- RPCs: en_opcoes_adiantamento / en_propor_adiantamento (administradora),
+--       en_ver_proposta / en_responder_proposta (cliente, pelo link ?proposta=TOKEN ou pelo celular onde agendou).
+-- Gatilho en_agendamentos_retira_propostas: cancelar/remarcar retira propostas pendentes.
+-- Migration completa: "emilly_nails_adiantar_horario" no Supabase.

@@ -23,6 +23,18 @@ export function hojeISO() {
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   return p; // en-CA => YYYY-MM-DD
 }
+// 'YYYY-MM-DDTHH:MM' agora, no fuso do salão (para comparar com data + horário)
+export function agoraLocal() {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+    .format(new Date()).replace(' ', 'T');
+}
+// Proposta de adiantamento vale até 1h antes do horário proposto
+export function expiraProposta(p) {
+  const [h, m] = p.inicio.split(':').map(Number);
+  return `${p.data}T${String(Math.max(0, h - 1)).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+export const propostaValida = p => p && p.status === 'pendente' && expiraProposta(p) > agoraLocal();
+
 export function parseISO(s) {
   const [y, m, d] = s.split('-').map(Number);
   return new Date(y, m - 1, d, 12);

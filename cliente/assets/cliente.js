@@ -126,13 +126,13 @@ const corpo = () => $('#fluxo-corpo');
 
 function render() {
   const p = E.passo;
-  const titulos = { 1: 'Escolha o serviço', 2: 'Data e horário', 3: 'Seus dados', ok: 'Agendamento confirmado', meus: 'Meus agendamentos' };
+  const titulos = { 1: 'Escolha o serviço', 2: 'Data e horário', 3: 'Seus dados', ok: 'Agendamento confirmado', meus: 'Meus agendamentos', proposta: 'Adiantar horário' };
   $('#fluxo-titulo').textContent = titulos[p];
   const prog = { 1: 25, 2: 50, 3: 75, ok: 100 }[p];
   $('#progresso').parentElement.hidden = !prog;
   if (prog) $('#progresso').style.width = prog + '%';
   corpo().scrollTop = 0;
-  ({ 1: passoServico, 2: passoData, 3: passoDados, ok: passoOk, meus: passoMeus })[p]();
+  ({ 1: passoServico, 2: passoData, 3: passoDados, ok: passoOk, meus: passoMeus, proposta: passoProposta })[p]();
 }
 
 function base({ resumo = '', botao = 'Continuar', ativo = false, acao = null, oculto = false }) {
@@ -451,6 +451,9 @@ function passoMeus() {
       const dt = parseISO(a.data);
       return `<div class="meu" data-id="${a.id}"><div class="dia"><small>${DIAS_CURTO[dt.getDay()]}</small><b>${dt.getDate()}</b><small>${MESES[dt.getMonth()].slice(0, 3)}</small></div>
         <div style="flex:1;min-width:0"><b>${esc(a.servico)}</b><div class="muted">às ${hhmm(a.inicio)}</div>
+          ${a.proposta_data ? `<div class="proposta-box">⏩ <b>Abriu um horário mais cedo:</b> ${DIAS_CURTO[parseISO(a.proposta_data).getDay()]}, ${parseISO(a.proposta_data).getDate()}/${parseISO(a.proposta_data).getMonth() + 1} às ${hhmm(a.proposta_inicio)}.
+            ${codigos[a.id] ? `<div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-primario btn-sm" data-prop-sim>Quero adiantar</button><button class="btn btn-secundario btn-sm" data-prop-nao>Manter</button></div>`
+              : `<div class="small" style="margin-top:4px">Responda pelo link que enviamos no seu e-mail ou WhatsApp.</div>`}</div>` : ''}
           ${codigos[a.id] ? `<div class="meu-acoes"><button class="link" data-cancelar style="color:var(--verm);min-height:36px">Cancelar</button></div>` : ''}
         </div></div>`;
     }).join('') + (E.cfg.whatsapp ? `<p class="small muted center">${algumSemCodigo ? 'Agendamentos feitos em outro celular só podem ser cancelados pelo WhatsApp. ' : ''}Para remarcar, <a href="${linkWhats(E.cfg.whatsapp, 'Olá! Preciso remarcar meu horário.')}" target="_blank" rel="noopener">chame no WhatsApp</a>.</p>` : '');
@@ -459,6 +462,18 @@ function passoMeus() {
       const card = e.target.closest('.meu');
       if (!card) return;
       const acoes = card.querySelector('.meu-acoes');
+      const pb = e.target.closest('[data-prop-sim],[data-prop-nao]');
+      if (pb) {
+        const aceitar = pb.hasAttribute('data-prop-sim');
+        pb.disabled = true; pb.textContent = aceitar ? 'Adiantando…' : 'Salvando…';
+        const id = card.dataset.id;
+        const { data: r, error } = await sb.rpc('en_responder_proposta', { p_aceitar: aceitar, p_agendamento: id, p_codigo: lerCodigos()[id] });
+        if (error) { toast(erroMsg(error), 'erro'); buscar(); return; }
+        toast(aceitar ? `Pronto! Novo horário: ${parseISO(r.data).getDate()}/${parseISO(r.data).getMonth() + 1} às ${hhmm(r.inicio)}` : 'Tudo bem, seu horário continua o mesmo');
+        E.slots = null;
+        buscar();
+        return;
+      }
       if (e.target.closest('[data-cancelar]')) {
         acoes.innerHTML = `<span class="small" style="font-weight:700">Cancelar este horário?</span>
           <div style="display:flex;gap:8px;margin-top:6px"><button class="btn btn-perigo btn-sm" data-sim>Sim, cancelar</button><button class="btn btn-secundario btn-sm" data-nao>Não</button></div>`;
@@ -477,4 +492,61 @@ function passoMeus() {
   }
 }
 
-carregarInicio();
+// ---------- Proposta de adiantamento (link do e-mail/WhatsApp) ----------
+async function passoProposta() {
+  base({ oculto: true });
+  corpo().innerHTML = '<div class="spinner"></div>';
+  const { data: p, error } = await sb.rpc('en_ver_proposta', { p_token: E.propostaToken });
+  if (E.passo !== 'proposta') return;
+  if (error || !p) {
+    corpo().innerHTML = `<div class="vazio"><b>Link inválido</b>Não encontramos essa proposta. Confira o link ou fale com a gente.</div>`;
+    return;
+  }
+  const quando = (d, h) => `${dataLonga(d)} às ${hhmm(h)}`;
+  const fimMsg = (titulo, texto, ok = false) => {
+    corpo().innerHTML = `<div class="sucesso">
+      <div class="selo" style="${ok ? '' : 'background:var(--nude)'}">${ok ? '<svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#2f8a5f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>' : '<span style="font-size:36px">🗓️</span>'}</div>
+      <h3>${titulo}</h3><p class="sub">${texto}</p>
+      <button class="btn btn-secundario btn-bloco" id="prop-inicio">Ir para o início</button></div>`;
+    $('#prop-inicio').onclick = () => history.back();
+  };
+  if (p.estado === 'aceita') return fimMsg('Horário já adiantado ✨', `Seu horário agora é <b>${quando(p.data, p.inicio)}</b>.`, true);
+  if (p.estado === 'recusada') return fimMsg('Horário mantido', `Você escolheu manter <b>${quando(p.data_atual, p.inicio_atual)}</b>.`);
+  if (p.estado === 'expirada' || p.estado === 'retirada') return fimMsg('Essa proposta não está mais disponível', `Seu horário continua <b>${quando(p.data_atual, p.inicio_atual)}</b>. Te esperamos!`);
+
+  const preferiuManter = E.propostaPref === 'nao';
+  corpo().innerHTML = `
+    <h3>${esc(p.nome)}, abriu um horário mais cedo! ⏩</h3>
+    <p class="sub">Quer adiantar seu atendimento de <b>${esc(p.servico)}</b>?</p>
+    <div class="revisao">
+      <div><span>Horário atual</span><b style="color:var(--ink-3)"><s>${quando(p.data_atual, p.inicio_atual)}</s></b></div>
+      <div><span>Novo horário</span><b style="color:var(--rosa-escuro)">${quando(p.data, p.inicio)}</b></div>
+    </div>
+    <div style="display:grid;gap:10px">
+      <button class="btn ${preferiuManter ? 'btn-secundario' : 'btn-primario'} btn-bloco" id="prop-sim">Sim, quero adiantar</button>
+      <button class="btn ${preferiuManter ? 'btn-primario' : 'btn-secundario'} btn-bloco" id="prop-nao">Prefiro manter meu horário</button>
+    </div>
+    <p class="small muted center" style="margin-top:14px">O novo horário fica reservado para você até ${parseISO(p.expira.slice(0, 10)).getDate()}/${parseISO(p.expira.slice(0, 10)).getMonth() + 1} às ${p.expira.slice(11, 16)}.</p>`;
+  const responder = async aceitar => {
+    const bS = $('#prop-sim'), bN = $('#prop-nao');
+    bS.disabled = bN.disabled = true;
+    (aceitar ? bS : bN).textContent = aceitar ? 'Adiantando…' : 'Salvando…';
+    const { data: r, error: e2 } = await sb.rpc('en_responder_proposta', { p_aceitar: aceitar, p_token: E.propostaToken });
+    if (e2) { toast(erroMsg(e2), 'erro'); passoProposta(); return; }
+    E.slots = null;
+    if (aceitar) fimMsg('Pronto, horário adiantado! ✨', `Seu novo horário é <b>${quando(r.data, r.inicio)}</b>. Você também recebe a confirmação por e-mail.`, true);
+    else fimMsg('Tudo certo!', `Seu horário continua <b>${quando(r.data, r.inicio)}</b>. Te esperamos 💅`);
+  };
+  $('#prop-sim').onclick = () => responder(true);
+  $('#prop-nao').onclick = () => responder(false);
+}
+
+carregarInicio().then(() => {
+  const q = new URLSearchParams(location.search);
+  if (q.get('proposta')) {
+    E.propostaToken = q.get('proposta');
+    E.propostaPref = q.get('r');
+    history.replaceState(null, '', location.pathname); // tira o código da barra de endereço
+    abrirFluxo('proposta');
+  }
+});

@@ -398,6 +398,9 @@ a { color: var(--rosa-escuro); }
 
 .faixa-bloq { background: var(--faixa-bloq); }
 .faixa-pausa { background: var(--faixa-pausa); }
+.faixa-prop { background: var(--amar-claro); border-style: solid; border-color: transparent; color: var(--ink-2); }
+.proposta-box { margin-top: 8px; padding: 10px 12px; border-radius: 12px; background: var(--amar-claro); font-size: 14px; }
+.ag .info .tag.proposta, .tag.proposta { background: var(--amar-claro); color: var(--ink); text-transform: none; letter-spacing: 0; }
 
 /* ==========================================================
    TEMA ESCURO — segue automaticamente o tema do celular
