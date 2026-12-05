@@ -30,6 +30,7 @@ const E = {
   hora: null,
   nome: salvo.nome || '',
   tel: salvo.tel || '',
+  email: salvo.email || '',
   obs: '',
   passo: null,          // 1 serviço · 2 data/hora · 3 dados · 'ok' · 'meus'
   prof: 0,              // quantas entradas de histórico o fluxo criou
@@ -299,15 +300,22 @@ function passoDados() {
       <label class="campo" id="c-tel"><span>Telefone / WhatsApp</span>
         <input id="tel" name="tel" type="tel" inputmode="tel" autocomplete="tel-national" enterkeyhint="next" placeholder="(85) 99999-9999" value="${esc(mascaraTelefone(E.tel))}" required>
         <small>Usado só para confirmar seu horário.</small></label>
+      <label class="campo" id="c-email"><span>E-mail <span class="muted" style="font-weight:400">(opcional)</span></span>
+        <input id="email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" enterkeyhint="next" placeholder="voce@email.com" value="${esc(E.email)}">
+        <small>Para receber a confirmação e um lembrete na véspera.</small></label>
       <label class="campo"><span>Observação <span class="muted" style="font-weight:400">(opcional)</span></span>
         <textarea id="obs" enterkeyhint="done" maxlength="300" placeholder="Ex.: quero francesinha, tenho alergia a…">${esc(E.obs)}</textarea></label>
     </form>`;
 
-  const nome = $('#nome'), tel = $('#tel'), obs = $('#obs');
+  const nome = $('#nome'), tel = $('#tel'), obs = $('#obs'), email = $('#email');
+  const emailOk = () => !email.value.trim() || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value.trim());
   const valido = () => {
     const n = nome.value.trim().replace(/\s+/g, ' ');
-    return n.length >= 3 && n.includes(' ') && soDigitos(tel.value).length >= 10;
+    return n.length >= 3 && n.includes(' ') && soDigitos(tel.value).length >= 10 && emailOk();
   };
+  email.addEventListener('input', () => { E.email = email.value.trim(); $('#c-email').classList.remove('erro'); atualiza(); });
+  email.addEventListener('blur', () => { if (!emailOk()) $('#c-email').classList.add('erro'); });
+  email.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); obs.focus(); } });
   const atualiza = () => base({
     resumo: `<b>${E.hora} · ${parseISO(E.data).getDate()}/${parseISO(E.data).getMonth() + 1}</b>${brl(E.servico.preco)}`,
     botao: E.enviando ? 'Agendando…' : 'Confirmar',
@@ -323,7 +331,7 @@ function passoDados() {
   });
   obs.addEventListener('input', () => { E.obs = obs.value; });
   nome.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); tel.focus(); } });
-  tel.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); valido() ? confirmar() : obs.focus(); } });
+  tel.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); email.focus(); } });
   nome.addEventListener('blur', () => { const n = nome.value.trim(); if (n && !n.includes(' ')) $('#c-nome').classList.add('erro'); });
   $('#form-dados').addEventListener('submit', e => { e.preventDefault(); if (valido()) confirmar(); });
   atualiza();
@@ -337,6 +345,7 @@ async function confirmar() {
   const nome = E.nome.trim().replace(/\s+/g, ' ');
   const { data, error } = await sb.rpc('en_agendar', {
     p_nome: nome, p_telefone: E.tel, p_servico: E.servico.id, p_data: E.data, p_inicio: E.hora, p_obs: E.obs.trim(),
+    p_email: E.email.trim() || null,
   });
   E.enviando = false;
   if (error) {
@@ -345,7 +354,7 @@ async function confirmar() {
     else passoDadosBase();
     return;
   }
-  try { localStorage.setItem(CHAVE_DADOS, JSON.stringify({ nome, tel: E.tel })); } catch {}
+  try { localStorage.setItem(CHAVE_DADOS, JSON.stringify({ nome, tel: E.tel, email: E.email.trim() })); } catch {}
   if (data.codigo) guardarCodigo(data.id, data.codigo);
   E.resultado = data;
   E.slots = null;
@@ -370,6 +379,7 @@ function passoOk() {
       <div class="selo"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#2f8a5f" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
       <h3>Tudo certo, ${esc(E.nome.trim().split(' ')[0])}!</h3>
       <p class="sub">Seu horário está reservado. Te esperamos 💅</p>
+      ${r.email ? `<p class="small muted" style="margin:-8px 0 0">📧 Enviamos a confirmação para <b>${esc(r.email)}</b>. Se não aparecer, olhe o spam.</p>` : ''}
       <div class="revisao">
         <div><span>Serviço</span><b>${esc(r.servico)}</b></div>
         <div><span>Quando</span><b>${dataLonga(r.data)}<br>às ${hhmm(r.inicio)}</b></div>

@@ -514,7 +514,9 @@ async function formAgendamento({ data, inicio, editar, cliente } = {}) {
           <input id="ag-nome" autocapitalize="words" placeholder="Digite para buscar ou cadastrar" required></label>
         <div id="sugestoes" class="lista" style="margin:-8px 0 16px" hidden></div>
         <label class="campo"><span>Telefone</span>
-          <input id="ag-tel" type="tel" inputmode="tel" placeholder="(85) 99999-9999"></label>`}
+          <input id="ag-tel" type="tel" inputmode="tel" placeholder="(85) 99999-9999"></label>
+        <label class="campo"><span>E-mail <span class="muted" style="font-weight:400">(opcional — envia a confirmação)</span></span>
+          <input id="ag-email" type="email" inputmode="email" autocapitalize="none" placeholder="cliente@email.com"></label>`}
         <label class="campo"><span>Serviço</span>
           <select id="ag-serv">${servAtivos.map(s => `<option value="${s.id}" ${s.id === a?.servico_id ? 'selected' : ''}>${esc(s.nome)} — ${brl(s.preco)} · ${duracaoTxt(s.duracao_min)}</option>`).join('')}</select></label>
         <div class="linha">
@@ -576,10 +578,11 @@ async function formAgendamento({ data, inicio, editar, cliente } = {}) {
       const b = e.target.closest('[data-c]'); if (!b) return;
       clienteSel = lista.find(c => c.id === b.dataset.c);
       nome.value = clienteSel.nome; tel.value = mascaraTelefone(clienteSel.telefone);
+      $('#ag-email', el).value = clienteSel.email || '';
       sug.hidden = true;
     };
     tel.oninput = () => { tel.value = mascaraTelefone(tel.value); clienteSel = null; };
-    if (cliente) { clienteSel = cliente; nome.value = cliente.nome; tel.value = mascaraTelefone(cliente.telefone); }
+    if (cliente) { clienteSel = cliente; nome.value = cliente.nome; tel.value = mascaraTelefone(cliente.telefone); $('#ag-email', el).value = cliente.email || ''; }
     else setTimeout(() => nome.focus(), 350);
   }
 
@@ -613,10 +616,15 @@ async function formAgendamento({ data, inicio, editar, cliente } = {}) {
     }
 
     btn.disabled = true;
+    const emailNovo = a ? null : ($('#ag-email', el).value.trim().toLowerCase() || null);
+    if (emailNovo && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailNovo)) { btn.disabled = false; return toast('E-mail inválido.', 'erro'); }
     if (!a && !clienteId) {
-      const { data: nova, error } = await sb.from('en_clientes').insert({ nome: $('#ag-nome', el).value.trim().replace(/\s+/g, ' '), telefone: soDigitos($('#ag-tel', el).value) }).select().single();
+      const { data: nova, error } = await sb.from('en_clientes').insert({ nome: $('#ag-nome', el).value.trim().replace(/\s+/g, ' '), telefone: soDigitos($('#ag-tel', el).value), email: emailNovo }).select().single();
       if (error) { btn.disabled = false; return toast(erroMsg(error), 'erro'); }
       clienteId = nova.id;
+    } else if (!a && emailNovo && emailNovo !== clienteSel?.email) {
+      // grava o e-mail antes do agendamento, para a confirmação já sair para ele
+      await sb.from('en_clientes').update({ email: emailNovo }).eq('id', clienteId);
     }
     const reg = {
       cliente_id: clienteId, servico_id: s.id, servico_nome: s.nome,
@@ -749,6 +757,7 @@ async function detalheCliente(c) {
         <div class="stat"><small>Total gasto</small><b>${brl(gasto).replace(',00', '')}</b></div>
         <div class="stat"><small>Faltas</small><b>${faltas}</b></div>
       </div>
+      ${c.email ? `<p class="small muted" style="margin:-4px 0 10px;text-align:center">📧 ${esc(c.email)}</p>` : ''}
       <div class="acoes-grade" style="margin-top:0">
         <a class="btn btn-whats" href="${linkWhats(c.telefone, `Olá, ${c.nome.split(' ')[0]}!`)}" target="_blank" rel="noopener">WhatsApp</a>
         <a class="btn btn-secundario" href="tel:+55${c.telefone}">Ligar</a>
@@ -788,14 +797,16 @@ function formCliente(c) {
   const el = abrirSheet({
     titulo: c ? 'Editar cliente' : 'Nova cliente',
     corpo: `<label class="campo"><span>Nome completo</span><input id="fc-nome" autocapitalize="words" value="${esc(c?.nome || '')}"></label>
-      <label class="campo"><span>Telefone</span><input id="fc-tel" type="tel" inputmode="tel" value="${esc(mascaraTelefone(c?.telefone || ''))}"></label>`,
+      <label class="campo"><span>Telefone</span><input id="fc-tel" type="tel" inputmode="tel" value="${esc(mascaraTelefone(c?.telefone || ''))}"></label>
+      <label class="campo"><span>E-mail <span class="muted" style="font-weight:400">(opcional)</span></span><input id="fc-email" type="email" inputmode="email" autocapitalize="none" value="${esc(c?.email || '')}"><small>Com e-mail, ela recebe confirmação, lembrete e avisos.</small></label>`,
     base: `<button class="btn btn-primario" id="fc-salvar">Salvar</button>`,
   });
   const tel = $('#fc-tel', el);
   tel.oninput = () => { tel.value = mascaraTelefone(tel.value); };
   $('#fc-salvar', el).onclick = async () => {
-    const r = { nome: $('#fc-nome', el).value.trim().replace(/\s+/g, ' '), telefone: soDigitos(tel.value) };
+    const r = { nome: $('#fc-nome', el).value.trim().replace(/\s+/g, ' '), telefone: soDigitos(tel.value), email: $('#fc-email', el).value.trim().toLowerCase() || null };
     if (r.nome.length < 2 || r.telefone.length < 10) return toast('Preencha nome e telefone com DDD.', 'erro');
+    if (r.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(r.email)) return toast('E-mail inválido.', 'erro');
     const { error } = c ? await sb.from('en_clientes').update(r).eq('id', c.id) : await sb.from('en_clientes').insert(r);
     if (error) return toast(/duplicate|unique/i.test(error.message) ? 'Já existe uma cliente com esse telefone.' : erroMsg(error), 'erro');
     toast('Cliente salva'); fecharTodas(); renderClientes();
@@ -1038,6 +1049,13 @@ async function renderAjustes() {
       <p class="small" id="push-status" style="margin:12px 0 0;color:var(--ink-2)">Verificando…</p>
       <button class="btn btn-secundario btn-bloco btn-sm" id="push-teste" style="margin-top:12px" hidden>Enviar notificação de teste</button>
     </div>
+    <div class="card" id="card-email">
+      <div style="display:flex;align-items:center;gap:12px">
+        <div style="flex:1"><b>E-mails para as clientes</b><div class="small muted">Confirmação, lembrete na véspera (10h), cancelamento e remarcação — para quem informar e-mail.</div></div>
+      </div>
+      <p class="small" id="email-status" style="margin:12px 0 0;color:var(--ink-2)">Verificando…</p>
+      <button class="btn btn-secundario btn-bloco btn-sm" id="email-teste" style="margin-top:12px" hidden>Enviar e-mail de teste para mim</button>
+    </div>
     <div class="secao-titulo"><h2>Logo</h2></div>
     <div class="card">
       <div class="foto-editor" style="margin-bottom:8px">
@@ -1069,6 +1087,7 @@ async function renderAjustes() {
 
   configurarPush(user?.email || '');
   configurarLogo();
+  configurarEmail();
   const w = $('#a-whats'); w.oninput = () => { w.value = mascaraTelefone(w.value); };
   $('#a-salvar').onclick = async () => {
     const r = {
@@ -1117,6 +1136,28 @@ async function renderAjustes() {
     await sb.auth.signOut();
     if (S.canal) { sb.removeChannel(S.canal); S.canal = null; }
     mostrarLogin();
+  };
+}
+
+// ---------- E-mails para clientes ----------
+async function configurarEmail() {
+  const st = $('#email-status'), teste = $('#email-teste');
+  if (!st) return;
+  const { data, error } = await sb.functions.invoke('en-emails', { body: { acao: 'status' } });
+  if (error) { st.textContent = 'Não foi possível verificar agora.'; return; }
+  if (data.configurado) {
+    st.innerHTML = `✅ Ativo. Enviando por <b>${esc(data.remetente)}</b>.`;
+    teste.hidden = false;
+  } else {
+    st.innerHTML = '⚠️ Ainda não configurado: falta ligar o Gmail que vai enviar (veja o README do projeto). Até lá, as clientes não recebem e-mail.';
+    st.style.color = 'var(--verm)';
+  }
+  teste.onclick = async () => {
+    teste.disabled = true; teste.textContent = 'Enviando…';
+    const { data: r, error: e } = await sb.functions.invoke('en-emails', { body: { acao: 'teste' } });
+    teste.disabled = false; teste.textContent = 'Enviar e-mail de teste para mim';
+    if (e) toast('Falha no envio. Confira a senha de app do Gmail.', 'erro');
+    else toast(`E-mail de exemplo enviado para ${r.para}`);
   };
 }
 

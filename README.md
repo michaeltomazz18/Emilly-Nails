@@ -48,3 +48,19 @@ Para dar acesso a outra pessoa, crie o usuário do mesmo jeito e adicione o e-ma
 - **Bloqueios**: tiram uma faixa de horário de uma data.
 - **Regras**: intervalo entre horários oferecidos, antecedência mínima e quantos dias à frente a agenda fica aberta.
 - O horário livre considera a duração do serviço e os agendamentos existentes; o banco impede que duas clientes peguem o mesmo horário ao mesmo tempo.
+
+## E-mails para as clientes (Gmail)
+
+As clientes que informarem e-mail recebem: **confirmação** (com anexo para salvar no calendário), **lembrete na véspera** (10h), **aviso de cancelamento** e **aviso de remarcação**. Os e-mails saem pelo Gmail da Emilly.
+
+Para ligar:
+
+1. Na conta Google que vai enviar, ative a **Verificação em duas etapas** (myaccount.google.com → Segurança).
+2. Em myaccount.google.com/apppasswords crie uma **senha de app** (nome: "Emilly Nails"). O Google mostra 16 letras — copie.
+3. No Supabase → projeto **demandas** → *Edge Functions* → *Secrets*, adicione:
+   - `GMAIL_USER` = o e-mail do Gmail (ex.: `emillynails@gmail.com`)
+   - `GMAIL_APP_PASSWORD` = as 16 letras da senha de app
+4. No painel → **Ajustes → E-mails para as clientes**, toque em **Enviar e-mail de teste para mim**.
+
+O Gmail permite cerca de 500 envios por dia — mais do que suficiente para a agenda.
+O código está em `supabase/functions/en-emails/`.

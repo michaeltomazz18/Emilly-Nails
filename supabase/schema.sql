@@ -313,3 +313,10 @@ create policy en_storage_ver on storage.objects for select to authenticated usin
 create policy en_storage_enviar on storage.objects for insert to authenticated with check (bucket_id = 'emilly-nails' and public.en_is_admin());
 create policy en_storage_alterar on storage.objects for update to authenticated using (bucket_id = 'emilly-nails' and public.en_is_admin()) with check (bucket_id = 'emilly-nails' and public.en_is_admin());
 create policy en_storage_apagar on storage.objects for delete to authenticated using (bucket_id = 'emilly-nails' and public.en_is_admin());
+
+-- ===== E-mails para clientes =====
+alter table public.en_clientes add column if not exists email text;
+alter table public.en_agendamentos add column if not exists lembrete_enviado boolean not null default false;
+-- en_agendar ganhou o parâmetro p_email (opcional). Gatilho BEFORE en_agendamentos_email -> en_avisar_email()
+-- chama a Edge Function en-emails (confirmacao | cancelamento | remarcacao) quando a cliente tem e-mail.
+-- Cron "en-lembrete-vespera" às 13h UTC (10h Fortaleza) chama {acao:'lembretes'}.
