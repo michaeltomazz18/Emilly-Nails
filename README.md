@@ -51,7 +51,7 @@ Para dar acesso a outra pessoa, crie o usuário do mesmo jeito e adicione o e-ma
 
 ## E-mails para as clientes (Gmail)
 
-As clientes que informarem e-mail recebem: **confirmação** (com anexo para salvar no calendário), **lembrete na véspera** (10h), **aviso de cancelamento** e **aviso de remarcação**. Os e-mails saem pelo Gmail da Emilly.
+O e-mail é obrigatório no site das clientes (no painel continua opcional, para agendamentos feitos por telefone). As clientes recebem: **confirmação** (com anexo para salvar no calendário), **lembrete na véspera** (10h), **aviso de cancelamento** e **aviso de remarcação**. Os e-mails saem pelo Gmail da Emilly.
 
 Para ligar:
 

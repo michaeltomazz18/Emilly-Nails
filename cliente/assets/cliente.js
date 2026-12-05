@@ -300,21 +300,21 @@ function passoDados() {
       <label class="campo" id="c-tel"><span>Telefone / WhatsApp</span>
         <input id="tel" name="tel" type="tel" inputmode="tel" autocomplete="tel-national" enterkeyhint="next" placeholder="(85) 99999-9999" value="${esc(mascaraTelefone(E.tel))}" required>
         <small>Usado só para confirmar seu horário.</small></label>
-      <label class="campo" id="c-email"><span>E-mail <span class="muted" style="font-weight:400">(opcional)</span></span>
-        <input id="email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" enterkeyhint="next" placeholder="voce@email.com" value="${esc(E.email)}">
-        <small>Para receber a confirmação e um lembrete na véspera.</small></label>
+      <label class="campo" id="c-email"><span>E-mail</span>
+        <input id="email" name="email" type="email" inputmode="email" autocomplete="email" autocapitalize="none" spellcheck="false" enterkeyhint="next" placeholder="voce@email.com" value="${esc(E.email)}" required>
+        <small>Você recebe a confirmação e um lembrete na véspera.</small></label>
       <label class="campo"><span>Observação <span class="muted" style="font-weight:400">(opcional)</span></span>
         <textarea id="obs" enterkeyhint="done" maxlength="300" placeholder="Ex.: quero francesinha, tenho alergia a…">${esc(E.obs)}</textarea></label>
     </form>`;
 
   const nome = $('#nome'), tel = $('#tel'), obs = $('#obs'), email = $('#email');
-  const emailOk = () => !email.value.trim() || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value.trim());
+  const emailOk = () => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value.trim());
   const valido = () => {
     const n = nome.value.trim().replace(/\s+/g, ' ');
     return n.length >= 3 && n.includes(' ') && soDigitos(tel.value).length >= 10 && emailOk();
   };
   email.addEventListener('input', () => { E.email = email.value.trim(); $('#c-email').classList.remove('erro'); atualiza(); });
-  email.addEventListener('blur', () => { if (!emailOk()) $('#c-email').classList.add('erro'); });
+  email.addEventListener('blur', () => { if (email.value.trim() && !emailOk()) $('#c-email').classList.add('erro'); });
   email.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); obs.focus(); } });
   const atualiza = () => base({
     resumo: `<b>${E.hora} · ${parseISO(E.data).getDate()}/${parseISO(E.data).getMonth() + 1}</b>${brl(E.servico.preco)}`,
