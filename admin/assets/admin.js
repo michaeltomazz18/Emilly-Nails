@@ -257,8 +257,14 @@ async function renderAgenda() {
       <button class="btn-icone" data-nav="7" aria-label="Próxima semana">${ICON.dir}</button>
     </div>
     <div class="semana" id="semana">${semanaHtml}</div>
+    ${seletorTurno(S.dia, excDia)}
     <div id="lista-dia">${listaDia(doDia, hor, blDia, excDia)}</div>
   </div>`;
+
+  $('#turnos').onclick = e => {
+    const b = e.target.closest('[data-turno]');
+    if (b && !b.classList.contains('sel')) mudarTurno(S.dia, b.dataset.turno, doDia, excDia);
+  };
 
   $$('[data-nav]').forEach(b => b.onclick = () => { S.dia = addDias(S.dia, +b.dataset.nav); renderAgenda(); });
   $('#semana').onclick = e => { const b = e.target.closest('[data-d]'); if (b) { S.dia = b.dataset.d; renderAgenda(); } };
@@ -286,9 +292,61 @@ async function renderAgenda() {
   }, { passive: true });
 }
 
+// ---------- Expediente do dia: normal, só manhã, só tarde, folga ----------
+function periodosDoDia(iso) {
+  const w = S.semana.find(x => x.dia_semana === parseISO(iso).getDay());
+  const aberto = w && w.ativo;
+  const abre = aberto ? hhmm(w.abre) : '08:00';
+  const fecha = aberto ? hhmm(w.fecha) : '18:00';
+  let pi = aberto && w.pausa_inicio ? hhmm(w.pausa_inicio) : '12:00';
+  let pf = aberto && w.pausa_fim ? hhmm(w.pausa_fim) : (aberto ? '12:00' : '13:00');
+  if (pi <= abre || pi >= fecha) pi = '12:00';
+  if (pf <= abre || pf >= fecha) pf = pi;
+  return { manha: [abre, pi], tarde: [pf, fecha], padraoAberto: !!aberto };
+}
+function turnoAtual(exc) {
+  if (!exc) return 'normal';
+  if (exc.fechado) return 'folga';
+  return exc.turno || 'especial';
+}
+function seletorTurno(iso, exc) {
+  const p = periodosDoDia(iso), atual = turnoAtual(exc);
+  const opc = [
+    ['normal', 'Normal', p.padraoAberto ? '' : 'fechado'],
+    ['manha', 'Manhã', `${p.manha[0]}–${p.manha[1]}`],
+    ['tarde', 'Tarde', `${p.tarde[0]}–${p.tarde[1]}`],
+    ['folga', 'Folga', 'não atende'],
+  ];
+  return `<div class="turnos-wrap"><small>Expediente deste dia${atual === 'especial' ? ` · horário especial ${hhmm(exc.abre)}–${hhmm(exc.fecha)}` : ''}</small>
+    <div class="turnos" id="turnos">${opc.map(([v, r, sub]) => `<button class="${v === atual ? 'sel' : ''} ${v}" data-turno="${v}">${r}${sub ? `<i>${sub}</i>` : ''}</button>`).join('')}</div></div>`;
+}
+async function mudarTurno(iso, turno, ags, exc) {
+  const p = periodosDoDia(iso);
+  const faixa = turno === 'manha' ? p.manha : turno === 'tarde' ? p.tarde : null;
+  // agendamentos que ficariam fora do novo expediente
+  const ativos = ags.filter(a => a.status === 'confirmado');
+  const fora = turno === 'folga' ? ativos
+    : faixa ? ativos.filter(a => hhmm(a.inicio) < faixa[0] || hhmm(a.fim) > faixa[1]) : [];
+  if (fora.length) {
+    const nomes = fora.slice(0, 4).map(a => `<b>${esc(a.cliente?.nome?.split(' ')[0] || 'Cliente')}</b> às ${hhmm(a.inicio)}`).join(', ');
+    const ok = await confirmar(`${fora.length === 1 ? 'Há 1 agendamento' : `Há ${fora.length} agendamentos`} fora desse horário: ${nomes}${fora.length > 4 ? '…' : ''}.<br><br>Eles continuam marcados — lembre de avisar ou remarcar essas clientes.`, { ok: 'Mudar mesmo assim' });
+    if (!ok) return;
+  }
+  let error;
+  if (turno === 'normal') ({ error } = await sb.from('en_excecoes').delete().eq('data', iso));
+  else ({ error } = await sb.from('en_excecoes').upsert({
+    data: iso, fechado: turno === 'folga', turno: faixa ? turno : null,
+    abre: faixa ? faixa[0] : null, fecha: faixa ? faixa[1] : null, motivo: exc?.motivo || '',
+  }));
+  if (error) return toast(erroMsg(error), 'erro');
+  toast({ normal: 'Dia com horário normal', manha: 'Atendendo só de manhã', tarde: 'Atendendo só à tarde', folga: 'Dia marcado como folga' }[turno]);
+  navigator.vibrate?.(10);
+  renderAgenda();
+}
+
 function listaDia(ags, hor, bloqueios, exc) {
   let html = '';
-  if (exc) html += `<div class="aviso" style="margin:0 0 12px">${exc.fechado ? '🔒 Dia fechado' : `⭐ Horário especial: ${hhmm(exc.abre)}–${hhmm(exc.fecha)}`}${exc.motivo ? ' · ' + esc(exc.motivo) : ''}</div>`;
+  if (exc?.fechado) html += `<div class="aviso" style="margin:0 0 12px">🔒 Folga — as clientes não conseguem agendar neste dia${exc.motivo ? ' · ' + esc(exc.motivo) : ''}</div>`;
   else if (!hor) html += `<div class="aviso" style="margin:0 0 12px">Dia sem expediente (configurado em Horários).</div>`;
 
   // monta a linha do tempo: agendamentos, bloqueios, pausa e faixas livres
@@ -582,7 +640,7 @@ function formExcecao(data, fechar) {
     base: `<button class="btn btn-primario" id="e-salvar">${fechar ? 'Fechar dia' : 'Salvar'}</button>`,
   });
   $('#e-salvar', el).onclick = async () => {
-    const r = { data: $('#e-data', el).value, fechado: fechar, motivo: $('#e-mot', el).value.trim(), abre: null, fecha: null };
+    const r = { data: $('#e-data', el).value, fechado: fechar, turno: null, motivo: $('#e-mot', el).value.trim(), abre: null, fecha: null };
     if (!fechar) { r.abre = $('#e-abre', el).value; r.fecha = $('#e-fecha', el).value; if (!r.abre || !r.fecha || r.fecha <= r.abre) return toast('Confira os horários.', 'erro'); }
     if (!r.data) return toast('Escolha a data.', 'erro');
     const { error } = await sb.from('en_excecoes').upsert(r);
@@ -868,6 +926,15 @@ async function renderAjustes() {
       <div class="input" style="display:flex;align-items:center;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin-bottom:10px">${esc(SITE_CLIENTES)}</div>
       <div class="acoes-grade" style="margin:0"><button class="btn btn-secundario" id="copiar">Copiar</button><button class="btn btn-primario" id="compartilhar">Compartilhar</button></div>
     </div>` : ''}
+    <div class="secao-titulo"><h2>Notificações</h2></div>
+    <div class="card" id="card-push">
+      <div style="display:flex;align-items:center;gap:12px">
+        <div style="flex:1"><b>Resumo das 8h</b><div class="small muted">Todo dia às 8:00: quantos agendamentos há no dia. Toque para abrir a agenda.</div></div>
+        <label class="switch"><input type="checkbox" id="push-switch" disabled><span></span></label>
+      </div>
+      <p class="small" id="push-status" style="margin:12px 0 0;color:var(--ink-2)">Verificando…</p>
+      <button class="btn btn-secundario btn-bloco btn-sm" id="push-teste" style="margin-top:12px" hidden>Enviar notificação de teste</button>
+    </div>
     <div class="secao-titulo"><h2>Informações do salão</h2></div>
     <div class="card">
       <label class="campo"><span>Nome</span><input id="a-nome" value="${esc(c.nome)}"></label>
@@ -886,6 +953,7 @@ async function renderAjustes() {
       <button class="item" id="sair"><div class="info"><b style="color:var(--verm)">Sair</b></div></button>
     </div>`;
 
+  configurarPush(user?.email || '');
   const w = $('#a-whats'); w.oninput = () => { w.value = mascaraTelefone(w.value); };
   $('#a-salvar').onclick = async () => {
     const r = {
@@ -934,6 +1002,84 @@ async function renderAjustes() {
     await sb.auth.signOut();
     if (S.canal) { sb.removeChannel(S.canal); S.canal = null; }
     mostrarLogin();
+  };
+}
+
+// =========================================================
+// NOTIFICAÇÕES (Web Push)
+// =========================================================
+function chaveParaBytes(b64) {
+  const pad = '='.repeat((4 - b64.length % 4) % 4);
+  const bin = atob((b64 + pad).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(bin, c => c.charCodeAt(0));
+}
+const ehIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent);
+const instalado = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+
+async function inscricaoAtual() {
+  const reg = await navigator.serviceWorker.ready;
+  return reg.pushManager.getSubscription();
+}
+
+async function configurarPush(email) {
+  const sw = $('#push-switch'), st = $('#push-status'), teste = $('#push-teste');
+  if (!sw) return;
+  const status = (t, cor = 'var(--ink-2)') => { st.innerHTML = t; st.style.color = cor; };
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    status(ehIOS() && !instalado()
+      ? 'No iPhone, primeiro adicione o painel à tela inicial (Ajustes → <b>Adicionar à tela inicial</b>) e abra por lá. Depois ative aqui.'
+      : 'Este navegador não suporta notificações. Use o Chrome (Android) ou o painel instalado na tela inicial (iPhone).', 'var(--verm)');
+    return;
+  }
+  const atualizar = async () => {
+    const sub = await inscricaoAtual().catch(() => null);
+    let salvo = false;
+    if (sub) {
+      const { data } = await sb.from('en_push_inscricoes').select('id').eq('endpoint', sub.endpoint).maybeSingle();
+      salvo = !!data;
+    }
+    sw.disabled = false;
+    sw.checked = !!(sub && salvo && Notification.permission === 'granted');
+    teste.hidden = !sw.checked;
+    if (Notification.permission === 'denied') status('As notificações estão bloqueadas para este site. Libere nas configurações do navegador/celular e volte aqui.', 'var(--verm)');
+    else status(sw.checked ? '✅ Ativado neste celular. Você recebe o resumo todo dia às 8h.' : 'Desativado neste celular.');
+  };
+  await atualizar();
+
+  sw.onchange = async () => {
+    sw.disabled = true;
+    try {
+      if (sw.checked) {
+        status('Ativando…');
+        const perm = await Notification.requestPermission();
+        if (perm !== 'granted') throw new Error('Permissão de notificação não concedida.');
+        const { data, error } = await sb.functions.invoke('en-notificacoes', { body: { acao: 'chave' } });
+        if (error || !data?.publica) throw new Error('Não foi possível obter a chave de notificação.');
+        const reg = await navigator.serviceWorker.ready;
+        let sub = await reg.pushManager.getSubscription();
+        if (sub) await sub.unsubscribe(); // garante a chave certa
+        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: chaveParaBytes(data.publica) });
+        const j = sub.toJSON();
+        const { error: e2 } = await sb.from('en_push_inscricoes').upsert(
+          { email: email.toLowerCase(), endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth }, { onConflict: 'endpoint' });
+        if (e2) throw e2;
+        toast('Notificações ativadas');
+      } else {
+        const sub = await inscricaoAtual();
+        if (sub) { await sb.from('en_push_inscricoes').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe(); }
+        toast('Notificações desativadas');
+      }
+    } catch (e) { toast(erroMsg(e), 'erro'); }
+    await atualizar();
+  };
+
+  teste.onclick = async () => {
+    teste.disabled = true; teste.textContent = 'Enviando…';
+    const sub = await inscricaoAtual();
+    const { error } = await sb.functions.invoke('en-notificacoes', { body: { acao: 'teste', endpoint: sub?.endpoint } });
+    teste.disabled = false; teste.textContent = 'Enviar notificação de teste';
+    if (error) { toast('Falha ao enviar. Desative e ative de novo.', 'erro'); await atualizar(); }
+    else toast('Enviada! Deve chegar em alguns segundos.');
   };
 }
 

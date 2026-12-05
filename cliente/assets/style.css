@@ -270,11 +270,21 @@ a { color: var(--rosa-escuro); }
 .semana button.tem .pontos::after { opacity: 1; }
 .semana button.sel .pontos::after { background: #fff; }
 
+/* Expediente do dia */
+.turnos-wrap { margin-bottom: 14px; }
+.turnos-wrap > small { display: block; font-size: 12px; font-weight: 700; color: var(--ink-2); margin: 0 4px 6px; text-transform: uppercase; letter-spacing: .05em; }
+.turnos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; background: var(--card); padding: 4px; border-radius: 16px; box-shadow: var(--sombra); }
+.turnos button { min-height: 52px; border-radius: 12px; font-weight: 800; font-size: 14px; color: var(--ink-2); display: grid; align-content: center; justify-items: center; gap: 1px; transition: background .15s, color .15s; }
+.turnos button i { font-style: normal; font-weight: 600; font-size: 10.5px; opacity: .85; }
+.turnos button:active { transform: scale(.96); }
+.turnos button.sel { background: var(--rosa-escuro); color: #fff; }
+.turnos button.folga.sel { background: var(--ink); }
+
 /* Agendamento (cartão) */
 .ag { display: flex; gap: 12px; background: var(--card); border-radius: var(--radius); box-shadow: var(--sombra); padding: 14px; margin-bottom: 10px; border-left: 5px solid var(--rosa); width: 100%; text-align: left; }
 .ag .hora { width: 56px; flex: none; }
 .ag .hora b { display: block; font-size: 18px; font-weight: 800; }
-.ag .hora small { color: var(--ink-3); font-size: 12.5px; }
+.ag .hora small { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
 .ag .info { flex: 1; min-width: 0; }
 .ag .info b { display: block; font-size: 16px; }
 .ag .info span { display: block; color: var(--ink-2); font-size: 14px; }
