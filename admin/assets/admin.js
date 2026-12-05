@@ -441,9 +441,9 @@ function listaDia(ags, hor, bloqueios, exc) {
     } else if (it.tipo === 'livre') {
       html += `<button class="livre-faixa" style="width:100%" data-livre="${it.ini}"><span>Livre · ${it.ini}–${it.fim}</span><b style="color:var(--rosa-escuro)">+ agendar</b></button>`;
     } else if (it.tipo === 'bl') {
-      html += `<button class="livre-faixa" style="width:100%;background:#f4efed" data-bl="${it.b.id}"><span>🚫 Bloqueado · ${it.ini}–${it.fim}${it.b.motivo ? ' · ' + esc(it.b.motivo) : ''}</span><b>remover</b></button>`;
+      html += `<button class="livre-faixa faixa-bloq" style="width:100%" data-bl="${it.b.id}"><span>🚫 Bloqueado · ${it.ini}–${it.fim}${it.b.motivo ? ' · ' + esc(it.b.motivo) : ''}</span><b>remover</b></button>`;
     } else if (it.tipo === 'pausa') {
-      html += `<div class="livre-faixa" style="background:#f7f1ee"><span>☕ Pausa · ${it.ini}–${it.fim}</span></div>`;
+      html += `<div class="livre-faixa faixa-pausa"><span>☕ Pausa · ${it.ini}–${it.fim}</span></div>`;
     }
   }
   return html;
