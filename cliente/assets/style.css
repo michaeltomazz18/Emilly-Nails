@@ -283,6 +283,10 @@ a { color: var(--rosa-escuro); }
 .stat { background: var(--card); border-radius: var(--radius-sm); padding: 12px; box-shadow: var(--sombra); }
 .stat small { display: block; color: var(--ink-2); font-size: 12px; font-weight: 700; }
 .stat b { display: block; font-size: 20px; font-weight: 800; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stats-4 { grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.stats-4 .stat { padding: 10px 10px; }
+.stats-4 .stat b { font-size: 18px; }
+@media (max-width: 359px) { .stats-4 { grid-template-columns: repeat(2, 1fr); } }
 
 /* Navegação de dia */
 .dia-nav { display: flex; align-items: center; gap: 6px; background: var(--card); border-radius: var(--radius); padding: 6px; box-shadow: var(--sombra); margin-bottom: 12px; }

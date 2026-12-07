@@ -312,10 +312,11 @@ async function renderAgenda() {
   }).join('');
 
   conteudo().innerHTML = `<div id="agenda-wrap">
-    <div class="stats">
+    <div class="stats stats-4">
       <div class="stat"><small>Hoje</small><b>${hj.count ?? 0}</b></div>
       <div class="stat"><small>Semana</small><b>${ativos.length}</b></div>
-      <div class="stat"><small>Mês (previsto)</small><b>${brl(totalMes).replace(',00', '')}</b></div>
+      <div class="stat"><small>Mês</small><b>${mes.data.length}</b></div>
+      <div class="stat"><small>R$ mês</small><b>${brl(totalMes).replace(',00', '')}</b></div>
     </div>
     <div class="dia-nav">
       <button class="btn-icone" data-nav="-7" aria-label="Semana anterior">${ICON.esq}</button>
