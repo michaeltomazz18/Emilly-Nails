@@ -328,3 +328,8 @@ alter table public.en_agendamentos add column if not exists lembrete_enviado boo
 --       en_ver_proposta / en_responder_proposta (cliente, pelo link ?proposta=TOKEN ou pelo celular onde agendou).
 -- Gatilho en_agendamentos_retira_propostas: cancelar/remarcar retira propostas pendentes.
 -- Migration completa: "emilly_nails_adiantar_horario" no Supabase.
+
+-- ===== Origem do agendamento =====
+-- criado_em (já existia) = momento em que foi agendado. origem: 'site' (en_agendar) | 'painel' (padrão).
+alter table public.en_agendamentos add column if not exists origem text check (origem in ('site','painel'));
+alter table public.en_agendamentos alter column origem set default 'painel';

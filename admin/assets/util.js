@@ -35,6 +35,16 @@ export function expiraProposta(p) {
 }
 export const propostaValida = p => p && p.status === 'pendente' && expiraProposta(p) > agoraLocal();
 
+// Momento em que algo foi registrado (timestamp do banco) no fuso do salão: "hoje às 14:05", "ontem às 09:12", "03/12 às 18:40"
+export function momentoLocal(ts) {
+  if (!ts) return '';
+  const f = new Intl.DateTimeFormat('sv-SE', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+    .format(new Date(ts)).replace(' ', 'T');
+  const dia = f.slice(0, 10), hora = f.slice(11, 16), hoje = hojeISO();
+  const quando = dia === hoje ? 'hoje' : dia === addDias(hoje, -1) ? 'ontem' : `${dia.slice(8, 10)}/${dia.slice(5, 7)}${dia.slice(0, 4) !== hoje.slice(0, 4) ? '/' + dia.slice(2, 4) : ''}`;
+  return `${quando} às ${hora}`;
+}
+
 export function parseISO(s) {
   const [y, m, d] = s.split('-').map(Number);
   return new Date(y, m - 1, d, 12);

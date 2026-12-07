@@ -1,7 +1,7 @@
 import { SUPABASE_URL, SUPABASE_KEY, ADMIN_DOMINIO, SITE_CLIENTES } from './config.js';
 import {
   $, $$, esc, brl, hhmm, duracaoTxt, hojeISO, addDias, parseISO, toISO, dataLonga, dataCurta,
-  DIAS, DIAS_CURTO, MESES, soDigitos, mascaraTelefone, linkWhats, toast, erroMsg, aplicarLogo, logoGuardada, verFoto, agoraLocal, expiraProposta, propostaValida
+  DIAS, DIAS_CURTO, MESES, soDigitos, mascaraTelefone, linkWhats, toast, erroMsg, aplicarLogo, logoGuardada, verFoto, agoraLocal, expiraProposta, propostaValida, momentoLocal
 } from './util.js';
 
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
@@ -558,6 +558,7 @@ function detalheAgendamento(a) {
         <div><span>Valor</span><b>${brl(a.preco)}</b></div>
         <div><span>Telefone</span><b>${esc(mascaraTelefone(tel))}</b></div>
         <div><span>Situação</span><b><span class="tag ${a.status}" style="margin:0">${a.cancelado_pela_cliente && a.status === 'cancelado' ? 'Cancelado pela cliente' : rotStatus(a.status)}</span></b></div>
+        <div><span>Agendado</span><b>${momentoLocal(a.criado_em)}${a.origem === 'site' ? '<br><small class="muted" style="font-weight:600">pela cliente, no site</small>' : a.origem === 'painel' ? '<br><small class="muted" style="font-weight:600">por você, no painel</small>' : ''}</b></div>
         ${a.obs ? `<div><span>Obs.</span><b>${esc(a.obs)}</b></div>` : ''}
       </div>
       <div class="acoes-grade">
@@ -977,7 +978,7 @@ async function detalheCliente(c) {
         <textarea id="c-obs" placeholder="Preferências, alergias, formato de unha…">${esc(c.observacoes || '')}</textarea></label>
       <div class="secao-titulo" style="margin-top:4px"><h2>Histórico</h2></div>
       ${(hist || []).length ? `<div class="lista">${hist.map(a => `
-        <div class="item" style="min-height:56px"><div class="info"><b>${esc(a.servico_nome)}</b><span>${dataCurta(a.data)}/${a.data.slice(2, 4)} às ${hhmm(a.inicio)}</span></div>
+        <div class="item" style="min-height:56px"><div class="info"><b>${esc(a.servico_nome)}</b><span>${dataCurta(a.data)}/${a.data.slice(2, 4)} às ${hhmm(a.inicio)}</span><span class="small" style="color:var(--ink-3)">agendado ${momentoLocal(a.criado_em)}${a.origem === 'site' ? ' pelo site' : a.origem === 'painel' ? ' no painel' : ''}</span></div>
         <div style="text-align:right"><div class="dir">${brl(a.preco)}</div><span class="tag ${a.status}" style="margin-top:2px">${rotStatus(a.status)}</span></div></div>`).join('')}</div>`
         : '<div class="vazio">Sem agendamentos.</div>'}
       <div style="display:grid;gap:10px;margin-top:16px">
