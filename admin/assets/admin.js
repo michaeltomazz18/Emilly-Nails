@@ -528,7 +528,7 @@ function listaDia(ags, hor, bloqueios, exc, propostas = []) {
         <div class="info"><b>${esc(a.cliente?.nome || 'Cliente')}</b><span>${esc(a.servico_nome)} · ${brl(a.preco)}</span>
           ${a.obs ? `<span style="font-style:italic">“${esc(a.obs)}”</span>` : ''}
           ${(() => { const p = (S.propostas || []).find(x => x.agendamento_id === a.id); return p ? `<span class="tag proposta">⏩ Oferecido ${dataCurta(p.data)} ${hhmm(p.inicio)} · aguardando</span>` : ''; })()}
-          ${a.status !== 'confirmado' ? `<span class="tag ${a.status}">${a.cancelado_pela_cliente && a.status === 'cancelado' ? 'Cancelado pela cliente' : rotStatus(a.status)}</span>` : ''}</div>
+          ${a.status !== 'confirmado' ? `<span class="tag ${a.status}">${a.cancelado_pela_cliente && a.status === 'cancelado' ? 'Cancelado pela cliente' : rotStatus(a.status)}${a.status === 'cancelado' && a.cancelado_em ? ' ' + momentoLocal(a.cancelado_em) : ''}</span>` : ''}</div>
         ${ICON.chev}</button>`;
     } else if (it.tipo === 'livre') {
       html += `<button class="livre-faixa" style="width:100%" data-livre="${it.ini}"><span>Livre · ${it.ini}–${it.fim}</span><b style="color:var(--rosa-escuro)">+ agendar</b></button>`;
@@ -557,7 +557,7 @@ function detalheAgendamento(a) {
         <div><span>Quando</span><b>${dataLonga(a.data)}<br>${hhmm(a.inicio)} – ${hhmm(a.fim)}</b></div>
         <div><span>Valor</span><b>${brl(a.preco)}</b></div>
         <div><span>Telefone</span><b>${esc(mascaraTelefone(tel))}</b></div>
-        <div><span>Situação</span><b><span class="tag ${a.status}" style="margin:0">${a.cancelado_pela_cliente && a.status === 'cancelado' ? 'Cancelado pela cliente' : rotStatus(a.status)}</span></b></div>
+        <div><span>Situação</span><b><span class="tag ${a.status}" style="margin:0">${a.cancelado_pela_cliente && a.status === 'cancelado' ? 'Cancelado pela cliente' : rotStatus(a.status)}</span>${a.status === 'cancelado' && a.cancelado_em ? `<br><small class="muted" style="font-weight:600">${momentoLocal(a.cancelado_em)}</small>` : ''}</b></div>
         <div><span>Agendado</span><b>${momentoLocal(a.criado_em)}${a.origem === 'site' ? '<br><small class="muted" style="font-weight:600">pela cliente, no site</small>' : a.origem === 'painel' ? '<br><small class="muted" style="font-weight:600">por você, no painel</small>' : ''}</b></div>
         ${a.obs ? `<div><span>Obs.</span><b>${esc(a.obs)}</b></div>` : ''}
       </div>
