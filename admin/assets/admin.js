@@ -466,7 +466,7 @@ function seletorTurno(iso, exc) {
     ['tarde', 'Tarde', `${p.tarde[0]}–${p.tarde[1]}`],
     ['folga', 'Folga', 'não atende'],
   ];
-  return `<div class="turnos-wrap"><small>Expediente deste dia${atual === 'especial' ? (exc.horarios ? ` · horários próprios` : ` · horário especial ${hhmm(exc.abre)}–${hhmm(exc.fecha)}`) : ''}</small>
+  return `<div class="turnos-wrap"><small>Expediente deste dia${atual === 'especial' ? ` · horário especial ${hhmm(exc.abre)}–${hhmm(exc.fecha)}` : ''}</small>
     <div class="turnos" id="turnos">${opc.map(([v, r, sub]) => `<button class="${v === atual ? 'sel' : ''} ${v}" data-turno="${v}">${r}${sub ? `<i>${sub}</i>` : ''}</button>`).join('')}</div></div>`;
 }
 async function mudarTurno(iso, turno, ags, exc) {
@@ -508,25 +508,15 @@ function listaDia(ags, hor, bloqueios, exc, propostas = []) {
   ocupados.sort((x, y) => x.ini.localeCompare(y.ini));
 
   const itens = [];
-  const fixa = listaFixaDoDia(S.dia, exc);
-  if (fixa) {
-    const minD = Math.min(...S.servicos.filter(s => s.ativo).map(s => s.duracao_min), 999);
-    const m = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
-    const reais = ocupados.filter(o => o.tipo !== 'pausa'); // no modo fixo a pausa não se aplica
-    const livres = fixa.filter(t => !reais.some(o => m(t) < m(o.fim) && m(t) + minD > m(o.ini)));
-    const tudo = [...reais, ...livres.map(t => ({ ini: t, fim: t, tipo: 'livre-fixo' }))].sort((x, y) => x.ini.localeCompare(y.ini));
-    tudo.forEach(o => itens.push(o));
-    if (!fixa.length && !exc?.fechado) html += `<div class="aviso" style="margin:0 0 12px">Nenhum horário fixo definido para este dia.</div>`;
-  }
-  let cursor = fixa ? null : (hor?.abre || null);
+  let cursor = hor?.abre || null;
   const minDur = Math.min(...S.servicos.filter(s => s.ativo).map(s => s.duracao_min), 999);
   const min = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
-  if (!fixa) for (const o of ocupados) {
+  for (const o of ocupados) {
     if (cursor && hor && min(o.ini) - min(cursor) >= minDur && o.ini <= hor.fecha) itens.push({ tipo: 'livre', ini: cursor, fim: o.ini });
     itens.push(o);
     if (!cursor || o.fim > cursor) cursor = o.fim;
   }
-  if (!fixa && hor && cursor && min(hor.fecha) - min(cursor) >= minDur) itens.push({ tipo: 'livre', ini: cursor, fim: hor.fecha });
+  if (hor && cursor && min(hor.fecha) - min(cursor) >= minDur) itens.push({ tipo: 'livre', ini: cursor, fim: hor.fecha });
   // cancelados ao final
   ags.filter(a => a.status === 'cancelado').forEach(a => itens.push({ tipo: 'ag', a }));
 
@@ -541,8 +531,6 @@ function listaDia(ags, hor, bloqueios, exc, propostas = []) {
           ${(() => { const p = (S.propostas || []).find(x => x.agendamento_id === a.id); return p ? `<span class="tag proposta">⏩ Oferecido ${dataCurta(p.data)} ${hhmm(p.inicio)} · aguardando</span>` : ''; })()}
           ${a.status !== 'confirmado' ? `<span class="tag ${a.status}">${a.cancelado_pela_cliente && a.status === 'cancelado' ? 'Cancelado pela cliente' : rotStatus(a.status)}${a.status === 'cancelado' && a.cancelado_em ? ' ' + momentoLocal(a.cancelado_em) : ''}</span>` : ''}</div>
         ${ICON.chev}</button>`;
-    } else if (it.tipo === 'livre-fixo') {
-      html += `<button class="livre-faixa" style="width:100%" data-livre="${it.ini}"><span>Livre · ${it.ini}</span><b style="color:var(--rosa-escuro)">+ agendar</b></button>`;
     } else if (it.tipo === 'livre') {
       html += `<button class="livre-faixa" style="width:100%" data-livre="${it.ini}"><span>Livre · ${it.ini}–${it.fim}</span><b style="color:var(--rosa-escuro)">+ agendar</b></button>`;
     } else if (it.tipo === 'bl') {
@@ -891,7 +879,6 @@ async function menuDia() {
     corpo: `<div class="lista">
       <button class="item" data-op="bloquear"><div class="info"><b>🚫 Bloquear um horário</b><span>Ex.: compromisso das 14h às 16h</span></div>${ICON.chev}</button>
       ${exc?.fechado ? '' : `<button class="item" data-op="fechar"><div class="info"><b>🔒 Fechar o dia inteiro</b><span>Folga, feriado, viagem…</span></div>${ICON.chev}</button>`}
-      <button class="item" data-op="horarios"><div class="info"><b>🕘 Horários só deste dia</b><span>Escolher quais horários oferecer nesta data</span></div>${ICON.chev}</button>
       <button class="item" data-op="especial"><div class="info"><b>⭐ Horário especial neste dia</b><span>Abrir em outro horário só nesta data</span></div>${ICON.chev}</button>
       ${exc ? `<button class="item" data-op="normal"><div class="info"><b>↩️ Voltar ao horário normal</b><span>Remove ${exc.fechado ? 'o fechamento' : 'o horário especial'}</span></div>${ICON.chev}</button>` : ''}
     </div>`,
@@ -900,15 +887,6 @@ async function menuDia() {
     const op = e.target.closest('[data-op]')?.dataset.op;
     if (!op) return;
     if (op === 'bloquear') return formBloqueio(S.dia);
-    if (op === 'horarios') {
-      const atual = exc?.horarios ? normHorarios(exc.horarios) : (listaFixaDoDia(S.dia, null) || []);
-      return editarHorariosSheet(`Horários de ${dataCurta(S.dia)}`, atual, async l => {
-        const { error } = await sb.from('en_excecoes').upsert({ data: S.dia, fechado: false, turno: null, abre: null, fecha: null, horarios: l, motivo: exc?.motivo || '' });
-        if (error) { toast(erroMsg(error), 'erro'); return 'manter'; }
-        toast('Horários deste dia salvos'); fecharTodas(); aposFechar(recarregarAtual);
-        return 'fechou';
-      }, 'Salvar para este dia');
-    }
     if (op === 'fechar' || op === 'especial') return formExcecao(S.dia, op === 'fechar');
     if (op === 'normal') {
       const { error } = await sb.from('en_excecoes').delete().eq('data', S.dia);
@@ -1169,81 +1147,6 @@ function formServico(s) {
 // =========================================================
 // HORÁRIOS
 // =========================================================
-// =========================================================
-// HORÁRIOS FIXOS (padrão, por dia da semana e por data)
-// =========================================================
-const normHorarios = l => [...new Set((l || []).map(hhmm).filter(Boolean))].sort();
-const minutosDe = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
-const horaDe = m => `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
-
-// Lista de horários fixos que vale para a data (ou null se o dia usa o intervalo automático / está fechado)
-function listaFixaDoDia(iso, exc) {
-  if (exc?.fechado) return null;
-  const janela = l => exc && exc.abre && exc.fecha ? l.filter(t => t >= hhmm(exc.abre) && t < hhmm(exc.fecha)) : l;
-  if (exc?.horarios) return janela(normHorarios(exc.horarios));
-  const w = S.semana.find(x => x.dia_semana === parseISO(iso).getDay());
-  if (!exc && !w?.ativo) return null;
-  const base = w?.horarios ? w.horarios : (S.cfg?.modo_horarios === 'fixos' ? S.cfg.horarios_padrao : null);
-  return base ? janela(normHorarios(base)) : null;
-}
-
-// Editor de chips: tocar no × remove; campo + botão adiciona; gerador "das X, a cada Y, até Z"
-function editorHorarios(box, inicial, aoMudar) {
-  let lista = normHorarios(inicial);
-  const desenhar = () => {
-    box.innerHTML = `
-      <div class="chips">${lista.length ? lista.map(t => `<span class="chip">${t}<button type="button" data-rm="${t}" aria-label="Remover ${t}">×</button></span>`).join('') : '<span class="small muted">Nenhum horário ainda.</span>'}</div>
-      <div class="chips-add">
-        <input type="time" step="300" data-novo aria-label="Novo horário">
-        <button type="button" class="btn btn-secundario btn-sm" data-add>+ Adicionar</button>
-      </div>
-      <details class="gerador"><summary>Gerar automaticamente</summary>
-        <div class="gerador-campos">
-          <label>Das<input type="time" step="300" data-g-ini value="${lista[0] || '08:00'}"></label>
-          <label>A cada<select data-g-passo>${[30, 45, 60, 75, 90, 105, 120, 135, 150, 165, 180, 210, 240].map(v => `<option value="${v}" ${v === 150 ? 'selected' : ''}>${duracaoTxt(v)}</option>`).join('')}</select></label>
-          <label>Até<input type="time" step="300" data-g-fim value="${lista.at(-1) || '18:00'}"></label>
-        </div>
-        <button type="button" class="btn btn-secundario btn-sm btn-bloco" data-gerar>Gerar e substituir a lista</button>
-      </details>`;
-  };
-  const mudou = () => { desenhar(); aoMudar?.(lista); };
-  desenhar();
-  box.addEventListener('click', e => {
-    const rm = e.target.closest('[data-rm]');
-    if (rm) { lista = lista.filter(t => t !== rm.dataset.rm); return mudou(); }
-    if (e.target.closest('[data-add]')) {
-      const v = box.querySelector('[data-novo]').value;
-      if (!v) return toast('Escolha um horário para adicionar.', 'erro');
-      if (lista.includes(v)) return toast('Esse horário já está na lista.', 'erro');
-      lista = normHorarios([...lista, v]); return mudou();
-    }
-    if (e.target.closest('[data-gerar]')) {
-      const ini = box.querySelector('[data-g-ini]').value, fim = box.querySelector('[data-g-fim]').value;
-      const passo = +box.querySelector('[data-g-passo]').value;
-      if (!ini || !fim || fim < ini) return toast('Confira o início e o fim.', 'erro');
-      const nova = [];
-      for (let m = minutosDe(ini); m <= minutosDe(fim) && nova.length < 40; m += passo) nova.push(horaDe(m));
-      lista = nova; return mudou();
-    }
-  });
-  return { get: () => lista };
-}
-
-function editarHorariosSheet(titulo_, inicial, aoSalvar, textoBotao = 'Usar estes horários') {
-  const el = abrirSheet({
-    titulo: titulo_,
-    corpo: `<div id="ed-sheet"></div><p class="small muted" style="margin:12px 0 0">As clientes só verão estes horários (se estiverem livres).</p>`,
-    base: `<button class="btn btn-primario" id="ed-ok">${esc(textoBotao)}</button>`,
-  });
-  const ed = editorHorarios($('#ed-sheet', el), inicial);
-  $('#ed-ok', el).onclick = async () => {
-    const l = ed.get();
-    if (!l.length) return toast('Adicione pelo menos um horário (ou feche o dia).', 'erro');
-    const r = await aoSalvar(l); // 'fechou' = já fechou as janelas; 'manter' = deu erro, continua aberta
-    if (r !== 'fechou' && r !== 'manter' && pilha.at(-1)?.el === el) fecharSheet();
-  };
-}
-
 async function renderHorarios() {
   titulo('Horários', 'Quando as clientes podem agendar');
   const hoje = hojeISO();
@@ -1257,32 +1160,10 @@ async function renderHorarios() {
   if (S.aba !== 'horarios') return;
   S.semana = sem.data; S.cfg = cfg.data;
   const ordem = [1, 2, 3, 4, 5, 6, 0];
-  const fixos = S.cfg.modo_horarios === 'fixos';
-  let padrao = normHorarios(S.cfg.horarios_padrao);
-  const porDia = {}; sem.data.forEach(w => { porDia[w.dia_semana] = w.horarios ? normHorarios(w.horarios) : null; });
 
   conteudo().innerHTML = `
-    <div class="secao-titulo"><h2>Horários oferecidos às clientes</h2></div>
-    <div class="card">
-      <div class="turnos" id="modo-hor" style="grid-template-columns:1fr 1fr;margin-bottom:14px;box-shadow:none;border:1.5px solid var(--line)">
-        <button class="${fixos ? '' : 'sel'}" data-modo="intervalo">Intervalo<i>a cada X minutos</i></button>
-        <button class="${fixos ? 'sel' : ''}" data-modo="fixos">Horários fixos<i>você escolhe</i></button>
-      </div>
-      <div id="modo-intervalo" ${fixos ? 'hidden' : ''}>
-        <label class="campo" style="margin-bottom:6px"><span>Oferecer horários</span>
-          <select id="r-int">${[15, 20, 30, 45, 60].map(v => `<option value="${v}" ${S.cfg.intervalo_min === v ? 'selected' : ''}>A cada ${v} min</option>`).join('')}</select>
-          <small>Ex.: 30 min → 09:00, 09:30, 10:00… dentro do horário de abertura de cada dia.</small></label>
-      </div>
-      <div id="modo-fixos" ${fixos ? '' : 'hidden'}>
-        <span style="display:block;font-size:14px;font-weight:700;margin-bottom:8px">Padrão para todos os dias</span>
-        <div id="ed-padrao"></div>
-        <small class="muted" style="display:block;margin-top:8px">Só esses horários aparecem para as clientes. Para mudar um dia da semana, use “Personalizar” abaixo; para uma data, use o ⋯ na Agenda.</small>
-      </div>
-      <button class="btn btn-primario btn-bloco" id="salvar-modo" style="margin-top:14px">Salvar horários oferecidos</button>
-    </div>
-
     <div class="secao-titulo"><h2>Semana padrão</h2></div>
-    <div class="card ${fixos ? 'modo-fixos' : ''}" id="semana-form">
+    <div class="card" id="semana-form">
       ${ordem.map(i => { const w = sem.data.find(x => x.dia_semana === i); return `
         <div class="dia-linha ${w.ativo ? '' : 'fechado'}" data-dia="${i}">
           <div class="topo"><b>${DIAS[i]}</b>
@@ -1294,7 +1175,6 @@ async function renderHorarios() {
             <div><label>Pausa de</label><input type="time" step="300" data-k="pausa_inicio" value="${hhmm(w.pausa_inicio)}"></div>
             <div><label>até</label><input type="time" step="300" data-k="pausa_fim" value="${hhmm(w.pausa_fim)}"></div>
           </div>
-          <div class="hor-dia" data-hor-dia="${i}"></div>
         </div>`; }).join('')}
       <button class="btn btn-primario btn-bloco" id="salvar-semana" style="margin-top:14px">Salvar semana</button>
     </div>
@@ -1305,7 +1185,7 @@ async function renderHorarios() {
       <button class="btn btn-secundario" id="add-bloq">🚫 Bloquear horário</button>
     </div>
     ${ex.data.length || bl.data.length ? `<div class="lista">
-      ${ex.data.map(e => `<div class="item"><div class="info"><b>${dataLonga(e.data)}</b><span>${e.fechado ? 'Fechado' : e.horarios ? `Horários próprios: ${normHorarios(e.horarios).join(', ')}` : e.turno ? `Só ${e.turno === 'manha' ? 'manhã' : 'tarde'} (${hhmm(e.abre)}–${hhmm(e.fecha)})` : `Horário especial ${hhmm(e.abre)}–${hhmm(e.fecha)}`}${e.motivo ? ' · ' + esc(e.motivo) : ''}</span></div>
+      ${ex.data.map(e => `<div class="item"><div class="info"><b>${dataLonga(e.data)}</b><span>${e.fechado ? 'Fechado' : `Horário especial ${hhmm(e.abre)}–${hhmm(e.fecha)}`}${e.motivo ? ' · ' + esc(e.motivo) : ''}</span></div>
         <button class="btn-icone" data-del-ex="${e.data}" aria-label="Remover">${ICON.x}</button></div>`).join('')}
       ${bl.data.map(b => `<div class="item"><div class="info"><b>${dataLonga(b.data)}</b><span>Bloqueado ${hhmm(b.inicio)}–${hhmm(b.fim)}${b.motivo ? ' · ' + esc(b.motivo) : ''}</span></div>
         <button class="btn-icone" data-del-bl="${b.id}" aria-label="Remover">${ICON.x}</button></div>`).join('')}
@@ -1314,6 +1194,9 @@ async function renderHorarios() {
 
     <div class="secao-titulo"><h2>Regras da agenda online</h2></div>
     <div class="card">
+      <label class="campo"><span>Intervalo entre horários oferecidos</span>
+        <select id="r-int">${[15, 20, 30, 45, 60].map(v => `<option value="${v}" ${S.cfg.intervalo_min === v ? 'selected' : ''}>A cada ${v} min</option>`).join('')}</select>
+        <small>Ex.: 30 min → 09:00, 09:30, 10:00…</small></label>
       <label class="campo"><span>Antecedência mínima</span>
         <select id="r-ant">${[0, 1, 2, 3, 4, 6, 12, 24, 48].map(v => `<option value="${v}" ${S.cfg.antecedencia_min_horas === v ? 'selected' : ''}>${v === 0 ? 'Sem antecedência' : v + (v === 1 ? ' hora' : ' horas')}</option>`).join('')}</select>
         <small>Evita agendamentos em cima da hora.</small></label>
@@ -1321,48 +1204,6 @@ async function renderHorarios() {
         <select id="r-dias">${[7, 14, 21, 30, 45, 60, 90].map(v => `<option value="${v}" ${S.cfg.dias_a_frente === v ? 'selected' : ''}>${v} dias</option>`).join('')}</select></label>
       <button class="btn btn-primario btn-bloco" id="salvar-regras">Salvar regras</button>
     </div>`;
-
-  // modo e padrão
-  let modo = S.cfg.modo_horarios;
-  editorHorarios($('#ed-padrao'), padrao, l => { padrao = l; desenharDias(); });
-  $('#modo-hor').onclick = e => {
-    const b = e.target.closest('[data-modo]'); if (!b) return;
-    modo = b.dataset.modo;
-    $$('#modo-hor [data-modo]').forEach(x => x.classList.toggle('sel', x === b));
-    $('#modo-intervalo').hidden = modo !== 'intervalo';
-    $('#modo-fixos').hidden = modo !== 'fixos';
-  };
-  $('#salvar-modo').onclick = async () => {
-    if (modo === 'fixos' && !padrao.length) return toast('Adicione pelo menos um horário no padrão.', 'erro');
-    const r = { modo_horarios: modo, intervalo_min: +$('#r-int').value, horarios_padrao: padrao, atualizado_em: new Date().toISOString() };
-    const { error } = await sb.from('en_config').update(r).eq('id', 1);
-    if (error) return toast(erroMsg(error), 'erro');
-    Object.assign(S.cfg, r);
-    toast(modo === 'fixos' ? 'Horários fixos ativados' : 'Intervalo automático ativado');
-    renderHorarios();
-  };
-  // horários por dia da semana (aparece quando o modo é fixos, ou quando o dia já foi personalizado)
-  function desenharDias() {
-    $$('[data-hor-dia]').forEach(box => {
-      const i = +box.dataset.horDia, lista = porDia[i];
-      if (!fixos && !lista) { box.innerHTML = ''; return; }
-      box.innerHTML = `<div class="hor-dia-linha">
-        <span>${lista ? `<b>Personalizado:</b> ${lista.join(', ')}` : `Padrão: ${padrao.join(', ') || '—'}`}</span>
-        <span style="display:flex;gap:6px;flex:none">${lista ? `<button class="link" data-padrao-dia="${i}" style="min-height:36px">Usar padrão</button>` : ''}
-        <button class="btn btn-secundario btn-sm" data-editar-dia="${i}">${lista ? 'Editar' : 'Personalizar'}</button></span></div>`;
-    });
-  }
-  desenharDias();
-  $('#semana-form').addEventListener('click', e => {
-    const ed = e.target.closest('[data-editar-dia]'), pd = e.target.closest('[data-padrao-dia]');
-    if (pd) { porDia[+pd.dataset.padraoDia] = null; desenharDias(); toast('Esse dia volta ao padrão — toque em “Salvar semana”'); }
-    if (ed) {
-      const i = +ed.dataset.editarDia;
-      editarHorariosSheet(`Horários de ${DIAS[i].toLowerCase()}`, porDia[i] || padrao, l => {
-        porDia[i] = l; desenharDias(); toast('Toque em “Salvar semana” para aplicar');
-      });
-    }
-  });
 
   $('#semana-form').addEventListener('change', e => {
     if (e.target.dataset.k !== 'ativo') return;
@@ -1376,7 +1217,6 @@ async function renderHorarios() {
       return {
         dia_semana: +l.dataset.dia, ativo: v('ativo').checked, abre: v('abre').value || '09:00', fecha: v('fecha').value || '18:00',
         pausa_inicio: v('pausa_inicio').value || null, pausa_fim: v('pausa_fim').value || null,
-        horarios: porDia[+l.dataset.dia] && porDia[+l.dataset.dia].length ? porDia[+l.dataset.dia] : null,
       };
     });
     for (const l of linhas) {
@@ -1389,7 +1229,7 @@ async function renderHorarios() {
     S.semana = linhas; toast('Semana salva');
   };
   $('#salvar-regras').onclick = async () => {
-    const r = { antecedencia_min_horas: +$('#r-ant').value, dias_a_frente: +$('#r-dias').value, atualizado_em: new Date().toISOString() };
+    const r = { intervalo_min: +$('#r-int').value, antecedencia_min_horas: +$('#r-ant').value, dias_a_frente: +$('#r-dias').value, atualizado_em: new Date().toISOString() };
     const { error } = await sb.from('en_config').update(r).eq('id', 1);
     if (error) return toast(erroMsg(error), 'erro');
     Object.assign(S.cfg, r); toast('Regras salvas');

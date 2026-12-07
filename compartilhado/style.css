@@ -460,20 +460,3 @@ a { color: var(--rosa-escuro); }
   .logo-mark.custom { background: rgba(255, 255, 255, .94); padding: 12px 18px; border-radius: 20px; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); }
   .foto-editor .previa.logo { background: rgba(255, 255, 255, .94); }
 }
-
-/* Horários fixos (chips) */
-.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
-.chip { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 12px; min-height: 40px; border-radius: 999px; background: var(--rosa-claro); color: var(--rosa-escuro); font-weight: 800; font-size: 15px; }
-.chip button { width: 32px; height: 32px; border-radius: 50%; font-size: 18px; line-height: 1; color: inherit; }
-.chip button:active { background: rgba(0,0,0,.08); }
-.chips-add { display: flex; gap: 8px; align-items: center; }
-.chips-add input { flex: 1; min-height: 44px; padding: 8px 10px; border: 1.5px solid var(--line); border-radius: 12px; font-size: 16px; background: var(--campo-bg); color: var(--ink); }
-.gerador { margin-top: 12px; border: 1.5px solid var(--line); border-radius: 12px; padding: 10px 12px; }
-.gerador summary { font-weight: 700; font-size: 14px; cursor: pointer; color: var(--rosa-escuro); }
-.gerador-campos { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin: 10px 0; }
-.gerador-campos label { font-size: 12px; font-weight: 700; color: var(--ink-2); display: grid; gap: 4px; }
-.gerador-campos input, .gerador-campos select { min-height: 42px; padding: 6px 8px; border: 1.5px solid var(--line); border-radius: 10px; font-size: 15px; background: var(--campo-bg); color: var(--ink); width: 100%; }
-.hor-dia-linha { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; font-size: 13.5px; color: var(--ink-2); }
-.hor-dia-linha > span:first-child { min-width: 0; }
-.modo-fixos .dia-linha .horas { display: none; }
-.dia-linha.fechado .hor-dia { display: none; }
