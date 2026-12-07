@@ -282,7 +282,7 @@ async function renderAgenda() {
   }
 
   const [ag, ex, bl, mes, hj, pr] = await Promise.all([
-    sb.from('en_agendamentos').select('*, cliente:en_clientes(id,nome,telefone)').gte('data', ini).lte('data', fim).order('inicio'),
+    sb.from('en_agendamentos').select('*, cliente:en_clientes(id,nome,telefone,origem)').gte('data', ini).lte('data', fim).order('inicio'),
     sb.from('en_excecoes').select('*').gte('data', ini).lte('data', fim),
     sb.from('en_bloqueios').select('*').gte('data', ini).lte('data', fim).order('inicio'),
     sb.from('en_agendamentos').select('preco,status').gte('data', mesIni).lte('data', mesFim).in('status', ['confirmado', 'concluido']),
@@ -615,7 +615,11 @@ async function formAgendamento({ data, inicio, editar, cliente } = {}) {
     titulo: a ? 'Editar agendamento' : 'Novo agendamento',
     corpo: `
       <form id="f-ag" novalidate autocomplete="off">
-        ${a ? `<div class="det" style="margin-bottom:16px"><div><span>Cliente</span><b>${esc(a.cliente?.nome)}</b></div></div>` : `
+        ${a ? (a.cliente?.origem === 'painel'
+          ? `<label class="campo"><span>Nome da cliente</span>
+              <input id="ag-nome-edit" autocapitalize="words" value="${esc(a.cliente?.nome || '')}" maxlength="120">
+              <small>Cliente cadastrada por você — o nome muda em todos os agendamentos dela.</small></label>`
+          : `<div class="det" style="margin-bottom:16px"><div><span>Cliente</span><b>${esc(a.cliente?.nome)}<br><small class="muted" style="font-weight:600">cadastrada pelo site</small></b></div></div>`) : `
         <label class="campo"><span>Nome da cliente</span>
           <input id="ag-nome" autocapitalize="words" placeholder="Digite para buscar ou cadastrar" required></label>
         <div id="sugestoes" class="lista" style="margin:-8px 0 16px" hidden></div>
@@ -731,6 +735,16 @@ async function formAgendamento({ data, inicio, editar, cliente } = {}) {
     } else if (!a && emailNovo && emailNovo !== clienteSel?.email) {
       // grava o e-mail antes do agendamento, para a confirmação já sair para ele
       await sb.from('en_clientes').update({ email: emailNovo }).eq('id', clienteId);
+    }
+    // nome da cliente (só para clientes cadastradas no painel)
+    const nomeEdit = a ? $('#ag-nome-edit', el) : null;
+    if (nomeEdit) {
+      const novoNome = nomeEdit.value.trim().replace(/\s+/g, ' ');
+      if (novoNome.length < 2) { btn.disabled = false; return toast('Informe o nome da cliente.', 'erro'); }
+      if (novoNome !== a.cliente?.nome) {
+        const { error: eN } = await sb.from('en_clientes').update({ nome: novoNome }).eq('id', a.cliente_id).eq('origem', 'painel');
+        if (eN) { btn.disabled = false; return toast(erroMsg(eN), 'erro'); }
+      }
     }
     const reg = {
       cliente_id: clienteId, servico_id: s.id, servico_nome: s.nome,

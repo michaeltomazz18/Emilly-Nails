@@ -337,3 +337,8 @@ alter table public.en_agendamentos alter column origem set default 'painel';
 -- ===== Momento do cancelamento =====
 -- cancelado_em: preenchido pelo gatilho en_agendamentos_cancelado_em (en_marcar_cancelamento) ao cancelar; limpo ao reativar.
 alter table public.en_agendamentos add column if not exists cancelado_em timestamptz;
+
+-- ===== Origem da cliente =====
+-- en_clientes.origem: 'site' (criada por en_agendar) | 'painel' (padrão). O nome só é editável no agendamento para 'painel'.
+alter table public.en_clientes add column if not exists origem text check (origem in ('site','painel'));
+alter table public.en_clientes alter column origem set default 'painel';
