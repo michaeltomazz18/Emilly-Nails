@@ -358,14 +358,14 @@ async function renderAgenda() {
     if (pp) return detalheProposta(S.propostas.find(x => x.id === pp.dataset.prop));
   };
 
-  // deslizar na lista também troca o dia (o cartão da data tem o próprio arraste)
+  // deslizar na lista também passa a semana (o cartão da data tem o próprio arraste)
   const lista = $('#lista-dia');
   let t0 = null;
   lista.addEventListener('touchstart', e => { t0 = { x: e.touches[0].clientX, y: e.touches[0].clientY }; }, { passive: true });
   lista.addEventListener('touchend', e => {
     if (!t0) return;
     const dx = e.changedTouches[0].clientX - t0.x, dy = e.changedTouches[0].clientY - t0.y; t0 = null;
-    if (Math.abs(dx) > 70 && Math.abs(dy) < 45) trocarDiaAnimado(dx < 0 ? 1 : -1);
+    if (Math.abs(dx) > 70 && Math.abs(dy) < 45) trocarDiaAnimado(dx < 0 ? 7 : -7);
   }, { passive: true });
 }
 
@@ -403,7 +403,7 @@ function arrastarDia(nav) {
     nav.classList.remove('puxando-esq', 'puxando-dir');
     S.acabouDeArrastar = true; setTimeout(() => { S.acabouDeArrastar = false; }, 350);
     const rapido = Math.abs(dx) > 25 && Date.now() - t0 < 250; // "peteleco" rápido também troca
-    if (Math.abs(dx) > nav.offsetWidth * 0.22 || rapido) trocarDiaAnimado(dx < 0 ? 1 : -1, true);
+    if (Math.abs(dx) > nav.offsetWidth * 0.22 || rapido) trocarDiaAnimado(dx < 0 ? 7 : -7, true); // arrastar passa a semana
     else {
       meio.style.transition = 'transform .22s cubic-bezier(.2,.8,.2,1), opacity .22s';
       meio.style.transform = 'translateX(0)';
