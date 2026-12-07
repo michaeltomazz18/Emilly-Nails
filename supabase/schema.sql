@@ -342,3 +342,13 @@ alter table public.en_agendamentos add column if not exists cancelado_em timesta
 -- en_clientes.origem: 'site' (criada por en_agendar) | 'painel' (padrão). O nome só é editável no agendamento para 'painel'.
 alter table public.en_clientes add column if not exists origem text check (origem in ('site','painel'));
 alter table public.en_clientes alter column origem set default 'painel';
+
+-- ===== Horários fixos =====
+-- en_config.modo_horarios: 'intervalo' (a cada intervalo_min, dentro de abre/fecha e fora da pausa) | 'fixos'
+-- en_config.horarios_padrao: lista usada no modo fixo. en_horarios_semana.horarios: personalização por dia da semana.
+-- en_excecoes.horarios: lista só para a data (vale em qualquer modo). Prioridade: data > dia da semana > padrão.
+-- Exceções de turno (manhã/tarde) filtram a lista pelo intervalo abre–fecha. Ver en_slots (migration "emilly_nails_horarios_fixos").
+alter table public.en_config add column if not exists modo_horarios text not null default 'intervalo' check (modo_horarios in ('intervalo','fixos'));
+alter table public.en_config add column if not exists horarios_padrao time[] not null default '{08:00,10:30,13:00,15:30,18:00}';
+alter table public.en_horarios_semana add column if not exists horarios time[];
+alter table public.en_excecoes add column if not exists horarios time[];
