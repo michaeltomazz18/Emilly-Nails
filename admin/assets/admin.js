@@ -117,8 +117,8 @@ async function entrarApp() {
   $('#tela-login').hidden = true;
   $('#tela-app').hidden = false;
   await carregarBase();
-  const h = location.hash.slice(1);
-  trocarAba(['agenda', 'clientes', 'servicos', 'horarios', 'ajustes'].includes(h) ? h : 'agenda');
+  const h = location.hash.slice(1).replace('config/', '');
+  trocarAba(['agenda', 'clientes', 'relatorio', 'config', 'servicos', 'horarios', 'ajustes'].includes(h) ? h : 'agenda');
   ouvirNovos();
 }
 
@@ -169,22 +169,35 @@ $('#abas').addEventListener('click', e => {
   const b = e.target.closest('.aba');
   if (b) trocarAba(b.dataset.aba);
 });
+// Abas principais: Agenda · Clientes · Relatório · Configurações (com Serviços, Horários e Ajustes dentro)
+const SUBABAS = [['servicos', 'Serviços'], ['horarios', 'Horários'], ['ajustes', 'Ajustes']];
 function trocarAba(aba) {
-  S.aba = aba;
-  history.replaceState(history.state, '', '#' + aba);
-  $$('.aba').forEach(b => b.classList.toggle('ativa', b.dataset.aba === aba));
+  let principal = aba, sub = null;
+  if (SUBABAS.some(([k]) => k === aba)) { principal = 'config'; sub = aba; }
+  else if (aba === 'config') sub = S.sub || 'servicos';
+  S.aba = sub || aba;
+  S.principal = principal;
+  if (sub) S.sub = sub;
+  history.replaceState(history.state, '', '#' + (sub ? 'config/' + sub : aba));
+  $$('.aba').forEach(b => b.classList.toggle('ativa', b.dataset.aba === principal));
   $('#topo-acoes').innerHTML = '';
   $('#topo-sub').textContent = '';
   $('#fab').hidden = true;
   $('#fab').onclick = null;
   window.scrollTo(0, 0);
-  ({ agenda: renderAgenda, clientes: renderClientes, servicos: renderServicos, horarios: renderHorarios, ajustes: renderAjustes })[aba]();
+  const base = $('#conteudo');
+  base.onclick = null;
+  if (sub) {
+    base.innerHTML = `<div class="subabas" role="tablist">${SUBABAS.map(([k, r]) => `<button role="tab" class="${k === sub ? 'sel' : ''}" data-sub="${k}">${r}</button>`).join('')}</div><div id="sub-conteudo"></div>`;
+    base.querySelector('.subabas').onclick = e => { const b = e.target.closest('[data-sub]'); if (b && b.dataset.sub !== S.aba) trocarAba(b.dataset.sub); };
+  } else base.innerHTML = '';
+  ({ agenda: renderAgenda, clientes: renderClientes, relatorio: renderRelatorio, servicos: renderServicos, horarios: renderHorarios, ajustes: renderAjustes })[S.aba]();
 }
 function titulo(t, sub = '') {
   $('#topo-titulo').firstChild.textContent = t;
   $('#topo-sub').textContent = sub;
 }
-const conteudo = () => $('#conteudo');
+const conteudo = () => $('#sub-conteudo') || $('#conteudo');
 
 // =========================================================
 // Bottom sheet (com botão voltar do celular)
@@ -1249,6 +1262,226 @@ async function renderHorarios() {
       removerBloqueio(bl.data.find(b => b.id === db));
     }
   };
+}
+
+// =========================================================
+// RELATÓRIO
+// =========================================================
+const PERIODOS = [['dia', 'Dia'], ['semana', 'Semana'], ['mes', 'Mês'], ['ano', 'Ano']];
+function faixaPeriodo(tipo, ref) {
+  const d = parseISO(ref);
+  if (tipo === 'dia') return { de: ref, ate: ref };
+  if (tipo === 'semana') { const de = inicioSemana(ref); return { de, ate: addDias(de, 6) }; }
+  if (tipo === 'mes') return { de: toISO(new Date(d.getFullYear(), d.getMonth(), 1, 12)), ate: toISO(new Date(d.getFullYear(), d.getMonth() + 1, 0, 12)) };
+  return { de: `${d.getFullYear()}-01-01`, ate: `${d.getFullYear()}-12-31` };
+}
+function moverPeriodo(tipo, ref, n) {
+  const d = parseISO(ref);
+  if (tipo === 'dia') return addDias(ref, n);
+  if (tipo === 'semana') return addDias(ref, 7 * n);
+  if (tipo === 'mes') return toISO(new Date(d.getFullYear(), d.getMonth() + n, 1, 12));
+  return toISO(new Date(d.getFullYear() + n, 0, 1, 12));
+}
+function rotuloPeriodo(tipo, ref) {
+  const { de, ate } = faixaPeriodo(tipo, ref), a = parseISO(de), b = parseISO(ate);
+  if (tipo === 'dia') return `${ref === hojeISO() ? 'Hoje, ' : ''}${dataLonga(ref)}`;
+  if (tipo === 'semana') return a.getMonth() === b.getMonth()
+    ? `${a.getDate()} a ${b.getDate()} de ${MESES[a.getMonth()]}`
+    : `${a.getDate()} de ${MESES[a.getMonth()].slice(0, 3)} a ${b.getDate()} de ${MESES[b.getMonth()].slice(0, 3)}`;
+  if (tipo === 'mes') return `${MESES[a.getMonth()]} de ${a.getFullYear()}`;
+  return String(a.getFullYear());
+}
+const igualA = { dia: 'igual a ontem', semana: 'igual à semana anterior', mes: 'igual ao mês anterior', ano: 'igual ao ano anterior' };
+const vsAnterior = { dia: 'vs ontem', semana: 'vs semana anterior', mes: 'vs mês anterior', ano: 'vs ano anterior' };
+const brlCurto = v => brl(v).replace(',00', '');
+const pct = (a, b) => b ? Math.round((a / b) * 100) : 0;
+
+function variacao(atual, anterior, tipo) {
+  if (!anterior && !atual) return '';
+  if (!anterior) return `<span class="rel-delta">sem registros no período anterior</span>`;
+  const v = Math.round(((atual - anterior) / anterior) * 100);
+  if (v === 0) return `<span class="rel-delta">${igualA[tipo]}</span>`;
+  return `<span class="rel-delta">${v > 0 ? '▲' : '▼'} ${Math.abs(v)}% ${vsAnterior[tipo]}</span>`;
+}
+
+// Barras horizontais ranqueadas (uma cor só; valor escrito ao lado)
+function barrasRanking(itens, formatar, vazio = 'Sem dados no período.') {
+  if (!itens.length) return `<p class="small muted" style="margin:4px 0">${vazio}</p>`;
+  const max = Math.max(...itens.map(i => i.valor), 1);
+  return `<div class="rel-rank">${itens.map(i => `
+    <div class="rel-rank-item" title="${esc(i.nome)}: ${esc(formatar(i.valor))}">
+      <div class="rel-rank-topo"><span>${esc(i.nome)}</span><b>${formatar(i.valor)}${i.extra ? ` <small>${i.extra}</small>` : ''}</b></div>
+      <div class="rel-trilho"><i style="width:${Math.max(2, (i.valor / max) * 100)}%"></i></div>
+    </div>`).join('')}</div>`;
+}
+
+// Colunas verticais com toque/hover mostrando o valor
+function colunas(id, pontos, formatar, detalhe) {
+  const max = Math.max(...pontos.map(p => p.valor), 0);
+  const passoRotulo = pontos.length > 16 ? Math.ceil(pontos.length / 8) : 1;
+  return `<div class="rel-colunas-wrap">
+    <div class="rel-tip" id="${id}-tip">${max ? 'Toque numa barra para ver o valor' : 'Nada no período'}</div>
+    <div class="rel-colunas" id="${id}" style="--n:${pontos.length}">
+      ${pontos.map((p, i) => `<button class="rel-col ${p.valor ? '' : 'zero'}" data-i="${i}" aria-label="${esc(p.rotuloLongo)}: ${esc(formatar(p.valor))}">
+        <i style="height:${max ? Math.max(p.valor ? 4 : 0, (p.valor / max) * 100) : 0}%"></i>
+        <span>${i % passoRotulo === 0 ? esc(p.rotulo) : ''}</span></button>`).join('')}
+    </div>
+    <details class="rel-tabela"><summary>Ver em números</summary>
+      <table>${pontos.filter(p => p.valor || p.qtd).map(p => `<tr><td>${esc(p.rotuloLongo)}</td><td>${formatar(p.valor)}</td><td>${detalhe ? detalhe(p) : ''}</td></tr>`).join('') || '<tr><td>Nada no período</td></tr>'}</table>
+    </details>
+  </div>`;
+}
+function ligarColunas(id, pontos, formatar, detalhe) {
+  const box = $('#' + id), tip = $('#' + id + '-tip');
+  if (!box) return;
+  const mostrar = b => {
+    const p = pontos[+b.dataset.i];
+    $$('.rel-col', box).forEach(x => x.classList.toggle('sel', x === b));
+    tip.innerHTML = `<b>${esc(p.rotuloLongo)}</b> · ${formatar(p.valor)}${detalhe ? ' · ' + detalhe(p) : ''}`;
+  };
+  box.addEventListener('click', e => { const b = e.target.closest('.rel-col'); if (b) mostrar(b); });
+  box.addEventListener('mouseover', e => { const b = e.target.closest('.rel-col'); if (b) mostrar(b); });
+}
+
+async function renderRelatorio() {
+  S.relTipo = S.relTipo || 'mes';
+  S.relRef = S.relRef || hojeISO();
+  const tipo = S.relTipo, ref = S.relRef;
+  const { de, ate } = faixaPeriodo(tipo, ref);
+  const ant = faixaPeriodo(tipo, moverPeriodo(tipo, ref, -1));
+  titulo('Relatório', rotuloPeriodo(tipo, ref));
+
+  conteudo().innerHTML = `
+    <div class="turnos" id="rel-tipo" style="grid-template-columns:repeat(4,1fr);margin-bottom:10px">
+      ${PERIODOS.map(([k, r]) => `<button class="${k === tipo ? 'sel' : ''}" data-tipo="${k}">${r}</button>`).join('')}
+    </div>
+    <div class="dia-nav" style="margin-bottom:14px">
+      <button class="btn-icone" data-rel-nav="-1" aria-label="Período anterior">${ICON.esq}</button>
+      <div class="meio-janela"><div class="meio"><b>${esc(rotuloPeriodo(tipo, ref))}</b><small>${ref === hojeISO() || (de <= hojeISO() && hojeISO() <= ate) ? 'período atual' : 'toque nas setas para mudar'}</small></div></div>
+      <button class="btn-icone" data-rel-nav="1" aria-label="Próximo período">${ICON.dir}</button>
+    </div>
+    <div id="rel-corpo"><div class="spinner"></div></div>`;
+  $('#rel-tipo').onclick = e => { const b = e.target.closest('[data-tipo]'); if (b) { S.relTipo = b.dataset.tipo; renderRelatorio(); } };
+  $$('[data-rel-nav]').forEach(b => b.onclick = () => { S.relRef = moverPeriodo(tipo, ref, +b.dataset.relNav); renderRelatorio(); });
+
+  const campos = 'id,data,inicio,fim,servico_nome,preco,status,origem,criado_em,cliente_id,cliente:en_clientes(nome)';
+  const [atual, anterior, novas] = await Promise.all([
+    sb.from('en_agendamentos').select(campos).gte('data', de).lte('data', ate).limit(5000),
+    sb.from('en_agendamentos').select('preco,status').gte('data', ant.de).lte('data', ant.ate).limit(5000),
+    sb.from('en_clientes').select('id', { count: 'exact', head: true }).gte('criado_em', `${de}T03:00:00Z`).lt('criado_em', `${addDias(ate, 1)}T03:00:00Z`),
+  ]);
+  if (S.aba !== 'relatorio' || S.relTipo !== tipo || S.relRef !== ref) return;
+  if (atual.error || anterior.error) { $('#rel-corpo').innerHTML = `<div class="vazio">${esc(erroMsg(atual.error || anterior.error))}</div>`; return; }
+
+  const todos = atual.data;
+  const validos = todos.filter(a => a.status === 'confirmado' || a.status === 'concluido');
+  const concluidos = validos.filter(a => a.status === 'concluido');
+  const cancelados = todos.filter(a => a.status === 'cancelado');
+  const faltas = todos.filter(a => a.status === 'faltou');
+  const soma = l => l.reduce((s, a) => s + Number(a.preco || 0), 0);
+  const fat = soma(validos), fatConcl = soma(concluidos);
+  const antValidos = anterior.data.filter(a => a.status === 'confirmado' || a.status === 'concluido');
+  const fatAnt = soma(antValidos);
+  const ticket = validos.length ? fat / validos.length : 0;
+  const agora = agoraLocal();
+  const aRealizar = validos.filter(a => a.status === 'confirmado' && `${a.data}T${hhmm(a.inicio)}` > agora);
+  const passadosSemMarcar = validos.filter(a => a.status === 'confirmado' && `${a.data}T${hhmm(a.inicio)}` <= agora);
+
+  // por serviço
+  const porServ = {};
+  validos.forEach(a => { const s = porServ[a.servico_nome] = porServ[a.servico_nome] || { nome: a.servico_nome, qtd: 0, rec: 0 }; s.qtd++; s.rec += Number(a.preco || 0); });
+  const servs = Object.values(porServ);
+  const topQtd = [...servs].sort((x, y) => y.qtd - x.qtd || y.rec - x.rec);
+  const topRec = [...servs].sort((x, y) => y.rec - x.rec || y.qtd - x.qtd);
+  const dobrar = (lista, campo) => {
+    if (lista.length <= 7) return lista;
+    const resto = lista.slice(6);
+    return [...lista.slice(0, 6), { nome: `Outros (${resto.length})`, qtd: resto.reduce((s, x) => s + x.qtd, 0), rec: resto.reduce((s, x) => s + x.rec, 0) }];
+  };
+
+  // evolução
+  let pontos = [];
+  if (tipo === 'semana' || tipo === 'mes') {
+    for (let d = de; d <= ate; d = addDias(d, 1)) {
+      const doDia = validos.filter(a => a.data === d), dt = parseISO(d);
+      pontos.push({ rotulo: tipo === 'semana' ? DIAS_CURTO[dt.getDay()] : String(dt.getDate()), rotuloLongo: `${DIAS_CURTO[dt.getDay()]}, ${dataCurta(d)}`, valor: soma(doDia), qtd: doDia.length });
+    }
+  } else if (tipo === 'ano') {
+    for (let m = 0; m < 12; m++) {
+      const doMes = validos.filter(a => +a.data.slice(5, 7) === m + 1);
+      pontos.push({ rotulo: MESES[m].slice(0, 1).toUpperCase(), rotuloLongo: MESES[m].charAt(0).toUpperCase() + MESES[m].slice(1), valor: soma(doMes), qtd: doMes.length });
+    }
+  }
+  const qtdTxt = p => `${p.qtd} atendimento${p.qtd === 1 ? '' : 's'}`;
+
+  // dias da semana e horários
+  const porDiaSem = Array.from({ length: 7 }, (_, i) => ({ nome: DIAS[i], valor: 0 }));
+  validos.forEach(a => porDiaSem[parseISO(a.data).getDay()].valor++);
+  const diasOrd = [1, 2, 3, 4, 5, 6, 0].map(i => porDiaSem[i]).filter(x => x.valor);
+  const porHora = {};
+  validos.forEach(a => { const h = hhmm(a.inicio).slice(0, 2) + 'h'; porHora[h] = (porHora[h] || 0) + 1; });
+  const horas = Object.entries(porHora).map(([nome, valor]) => ({ nome, valor })).sort((x, y) => y.valor - x.valor).slice(0, 6);
+
+  // clientes
+  const porCli = {};
+  validos.forEach(a => { const c = porCli[a.cliente_id] = porCli[a.cliente_id] || { nome: a.cliente?.nome || 'Cliente', qtd: 0, rec: 0 }; c.qtd++; c.rec += Number(a.preco || 0); });
+  const topCli = Object.values(porCli).sort((x, y) => y.rec - x.rec || y.qtd - x.qtd).slice(0, 5);
+  const clientesUnicas = Object.keys(porCli).length;
+  const retorno = Object.values(porCli).filter(c => c.qtd > 1).length;
+
+  // origem
+  const doSite = validos.filter(a => a.origem === 'site').length, doPainel = validos.filter(a => a.origem === 'painel').length;
+  const comOrigem = doSite + doPainel;
+
+  const totalComCancel = validos.length + cancelados.length + faltas.length;
+
+  $('#rel-corpo').innerHTML = `
+    <div class="rel-hero card">
+      <small>Faturamento ${tipo === 'dia' ? 'do dia' : tipo === 'ano' ? 'do ano' : tipo === 'mes' ? 'do mês' : 'da semana'}</small>
+      <div class="rel-hero-num">${brlCurto(fat)}</div>
+      ${variacao(fat, fatAnt, tipo)}
+      <div class="rel-split">
+        <span><b>${brlCurto(fatConcl)}</b> concluído</span>
+        <span><b>${brlCurto(soma(aRealizar))}</b> a realizar</span>
+        ${passadosSemMarcar.length ? `<span><b>${brlCurto(soma(passadosSemMarcar))}</b> já passou, sem marcar concluído</span>` : ''}
+      </div>
+    </div>
+
+    <div class="stats stats-4">
+      <div class="stat"><small>Atendimentos</small><b>${validos.length}</b></div>
+      <div class="stat"><small>Ticket médio</small><b>${brlCurto(Math.round(ticket))}</b></div>
+      <div class="stat"><small>Cancelados</small><b>${cancelados.length}</b></div>
+      <div class="stat"><small>Faltas</small><b>${faltas.length}</b></div>
+    </div>
+    <p class="small muted" style="margin:-6px 4px 14px">${variacao(validos.length, antValidos.length, tipo).replace('rel-delta', 'rel-delta inline')}${totalComCancel ? ` · ${pct(cancelados.length + faltas.length, totalComCancel)}% de cancelamentos e faltas` : ''}${faltas.length ? ` · ${brlCurto(soma(faltas))} perdidos com faltas` : ''}</p>
+
+    ${pontos.length ? `<div class="card"><h3>${tipo === 'ano' ? 'Faturamento por mês' : 'Faturamento por dia'}</h3>${colunas('rel-evol', pontos, brlCurto, qtdTxt)}</div>` : ''}
+
+    ${tipo === 'dia' ? `<div class="card"><h3>Atendimentos do dia</h3>${validos.length ? `<div class="lista" style="box-shadow:none">${[...validos].sort((x, y) => x.inicio.localeCompare(y.inicio)).map(a => `<div class="item" style="min-height:52px"><div class="info"><b>${hhmm(a.inicio)} · ${esc(a.cliente?.nome || '')}</b><span>${esc(a.servico_nome)}</span></div><div class="dir">${brl(a.preco)}</div></div>`).join('')}</div>` : '<p class="small muted">Nenhum atendimento neste dia.</p>'}</div>` : ''}
+
+    <div class="card"><h3>Serviços mais realizados</h3>${barrasRanking(dobrar(topQtd).map(s => ({ nome: s.nome, valor: s.qtd, extra: brlCurto(s.rec) })), v => `${v}×`)}</div>
+    <div class="card"><h3>Serviços que mais rendem</h3>${barrasRanking(dobrar(topRec).map(s => ({ nome: s.nome, valor: s.rec, extra: `${pct(s.rec, fat)}%` })), brlCurto)}</div>
+
+    ${tipo !== 'dia' ? `<div class="card"><h3>Dias mais movimentados</h3>${barrasRanking(diasOrd, v => `${v} atend.`)}</div>` : ''}
+    <div class="card"><h3>Horários mais procurados</h3>${barrasRanking(horas, v => `${v} atend.`)}</div>
+
+    <div class="card"><h3>Clientes</h3>
+      <div class="rel-mini">
+        <div><b>${clientesUnicas}</b><span>atendidas</span></div>
+        <div><b>${novas.count ?? 0}</b><span>novas no período</span></div>
+        <div><b>${retorno}</b><span>vieram mais de 1×</span></div>
+      </div>
+      <h4 class="rel-sub">Quem mais gastou</h4>
+      ${barrasRanking(topCli.map(c => ({ nome: c.nome, valor: c.rec, extra: `${c.qtd}×` })), brlCurto)}
+    </div>
+
+    ${comOrigem ? `<div class="card"><h3>Por onde agendaram</h3>
+      ${barrasRanking([{ nome: 'Pelo site (cliente)', valor: doSite, extra: `${pct(doSite, comOrigem)}%` }, { nome: 'Pelo painel (você)', valor: doPainel, extra: `${pct(doPainel, comOrigem)}%` }], v => `${v}`)}
+      ${validos.length > comOrigem ? `<p class="small muted" style="margin:8px 0 0">${validos.length - comOrigem} agendamento(s) antigo(s) sem essa informação.</p>` : ''}</div>` : ''}
+
+    <p class="small muted center" style="margin:8px 0 4px">Faturamento considera agendamentos confirmados e concluídos. Cancelados e faltas ficam de fora.</p>`;
+
+  if (pontos.length) ligarColunas('rel-evol', pontos, brlCurto, qtdTxt);
 }
 
 // =========================================================
