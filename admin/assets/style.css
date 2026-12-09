@@ -502,3 +502,5 @@ a { color: var(--rosa-escuro); }
 .rel-mini b { display: block; font-size: 22px; font-weight: 800; }
 .rel-mini span { font-size: 12px; color: var(--ink-2); }
 .rel-sub { margin: 4px 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-2); }
+
+#sub-conteudo .busca { position: static; }

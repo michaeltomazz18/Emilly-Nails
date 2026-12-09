@@ -117,8 +117,9 @@ async function entrarApp() {
   $('#tela-login').hidden = true;
   $('#tela-app').hidden = false;
   await carregarBase();
-  const h = location.hash.slice(1).replace('config/', '');
-  trocarAba(['agenda', 'clientes', 'relatorio', 'config', 'servicos', 'horarios', 'ajustes'].includes(h) ? h : 'agenda');
+  const [hp, hs] = location.hash.slice(1).split('/');
+  const validas = ['agenda', 'clientes', 'relatorio', 'config', 'servicos', 'horarios', 'ajustes', 'ultimos'];
+  if (validas.includes(hp)) trocarAba(hp, GRUPOS[hp]?.some(([k]) => k === hs) ? hs : null); else trocarAba('agenda');
   ouvirNovos();
 }
 
@@ -142,6 +143,7 @@ function ouvirNovos() {
       navigator.vibrate?.([30, 60, 30]);
       S.clientes = null;
       if (S.aba === 'agenda') renderAgenda();
+      else if (S.aba === 'ultimos' && !pilha.length) renderUltimos();
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'en_agendamentos' }, p => {
       const a = p.new;
@@ -169,16 +171,22 @@ $('#abas').addEventListener('click', e => {
   const b = e.target.closest('.aba');
   if (b) trocarAba(b.dataset.aba);
 });
-// Abas principais: Agenda · Clientes · Relatório · Configurações (com Serviços, Horários e Ajustes dentro)
-const SUBABAS = [['servicos', 'Serviços'], ['horarios', 'Horários'], ['ajustes', 'Ajustes']];
-function trocarAba(aba) {
-  let principal = aba, sub = null;
-  if (SUBABAS.some(([k]) => k === aba)) { principal = 'config'; sub = aba; }
-  else if (aba === 'config') sub = S.sub || 'servicos';
+// Abas principais: Agenda · Clientes · Relatório · Configurações — Clientes e Configurações têm abas internas
+const GRUPOS = {
+  clientes: [['clientes', 'Clientes'], ['ultimos', 'Últimos agendamentos']],
+  config: [['servicos', 'Serviços'], ['horarios', 'Horários'], ['ajustes', 'Ajustes']],
+};
+const grupoDe = aba => Object.keys(GRUPOS).find(g => g !== aba && GRUPOS[g].some(([k]) => k === aba));
+function trocarAba(aba, sub = null) {
+  let principal = aba;
+  const g = grupoDe(aba);
+  if (g) { principal = g; sub = aba; }
+  if (GRUPOS[principal]) sub = sub || (S.subs || {})[principal] || GRUPOS[principal][0][0];
+  S.subs = S.subs || {};
+  if (sub) S.subs[principal] = sub;
   S.aba = sub || aba;
   S.principal = principal;
-  if (sub) S.sub = sub;
-  history.replaceState(history.state, '', '#' + (sub ? 'config/' + sub : aba));
+  history.replaceState(history.state, '', '#' + (sub ? `${principal}/${sub}` : aba));
   $$('.aba').forEach(b => b.classList.toggle('ativa', b.dataset.aba === principal));
   $('#topo-acoes').innerHTML = '';
   $('#topo-sub').textContent = '';
@@ -188,10 +196,11 @@ function trocarAba(aba) {
   const base = $('#conteudo');
   base.onclick = null;
   if (sub) {
-    base.innerHTML = `<div class="subabas" role="tablist">${SUBABAS.map(([k, r]) => `<button role="tab" class="${k === sub ? 'sel' : ''}" data-sub="${k}">${r}</button>`).join('')}</div><div id="sub-conteudo"></div>`;
-    base.querySelector('.subabas').onclick = e => { const b = e.target.closest('[data-sub]'); if (b && b.dataset.sub !== S.aba) trocarAba(b.dataset.sub); };
+    const abas = GRUPOS[principal];
+    base.innerHTML = `<div class="subabas" role="tablist" style="grid-template-columns:repeat(${abas.length},1fr)">${abas.map(([k, r]) => `<button role="tab" class="${k === sub ? 'sel' : ''}" data-sub="${k}">${r}</button>`).join('')}</div><div id="sub-conteudo"></div>`;
+    base.querySelector('.subabas').onclick = e => { const b = e.target.closest('[data-sub]'); if (b && b.dataset.sub !== S.aba) trocarAba(principal, b.dataset.sub); };
   } else base.innerHTML = '';
-  ({ agenda: renderAgenda, clientes: renderClientes, relatorio: renderRelatorio, servicos: renderServicos, horarios: renderHorarios, ajustes: renderAjustes })[S.aba]();
+  ({ agenda: renderAgenda, clientes: renderClientes, ultimos: renderUltimos, relatorio: renderRelatorio, servicos: renderServicos, horarios: renderHorarios, ajustes: renderAjustes })[S.aba]();
 }
 function titulo(t, sub = '') {
   $('#topo-titulo').firstChild.textContent = t;
@@ -774,7 +783,7 @@ async function formAgendamento({ data, inicio, editar, cliente } = {}) {
     S.clientes = null;
     S.dia = d;
     fecharTodas();
-    if (S.aba === 'agenda') renderAgenda(); else if (a && S.aba === 'clientes') aposFechar(renderClientes); else trocarAba('agenda');
+    if (S.aba === 'agenda') renderAgenda(); else if (a && (S.aba === 'clientes' || S.aba === 'ultimos')) aposFechar(recarregarAtual); else trocarAba('agenda');
   };
 }
 
@@ -908,7 +917,7 @@ async function menuDia() {
     }
   };
 }
-function recarregarAtual() { if (S.aba === 'agenda') renderAgenda(); else if (S.aba === 'horarios') renderHorarios(); else if (S.aba === 'clientes') renderClientes(); }
+function recarregarAtual() { if (S.aba === 'agenda') renderAgenda(); else if (S.aba === 'horarios') renderHorarios(); else if (S.aba === 'clientes') renderClientes(); else if (S.aba === 'ultimos') renderUltimos(); }
 
 function formBloqueio(data) {
   const el = abrirSheet({
@@ -964,37 +973,9 @@ async function renderClientes() {
   titulo('Clientes');
   $('#fab').hidden = false;
   $('#fab').onclick = () => formCliente();
-  conteudo().innerHTML = `<div class="busca"><input class="input" id="busca" type="search" placeholder="Buscar por nome ou telefone" value="${esc(S.busca)}" enterkeyhint="search"></div>
-    <div id="ultimos"></div>
-    <div class="secao-titulo" id="titulo-todas"><h2>Todas as clientes</h2></div>
-    <div id="lista-cli"><div class="spinner"></div></div>`;
-  const [lista, ult] = await Promise.all([
-    carregarClientes(true),
-    sb.from('en_agendamentos').select('*, cliente:en_clientes(id,nome,telefone,origem)').order('criado_em', { ascending: false }).limit(30),
-  ]);
+  conteudo().innerHTML = `<div class="busca"><input class="input" id="busca" type="search" placeholder="Buscar por nome ou telefone" value="${esc(S.busca)}" enterkeyhint="search"></div><div id="lista-cli"><div class="spinner"></div></div>`;
+  const lista = await carregarClientes(true);
   if (S.aba !== 'clientes') return;
-  const recentes = ult.data || [];
-  let mostrar = 5;
-  const desenharUltimos = () => {
-    const box = $('#ultimos');
-    if (!recentes.length || S.busca.trim()) { box.innerHTML = ''; return; }
-    box.innerHTML = `<div class="secao-titulo" style="margin-top:4px"><h2>Últimos agendamentos</h2></div>
-      <div class="lista">${recentes.slice(0, mostrar).map(a => `
-        <button class="item ult" data-ult="${a.id}">
-          <div class="avatar">${iniciais(a.cliente?.nome || '?')}</div>
-          <div class="info"><b>${esc(a.cliente?.nome || 'Cliente')}</b>
-            <span>${esc(a.servico_nome)} · ${DIAS_CURTO[parseISO(a.data).getDay()]}, ${dataCurta(a.data)} às ${hhmm(a.inicio)}</span>
-            ${a.criado_em ? `<span class="small" style="color:var(--ink-3)">agendado ${momentoLocal(a.criado_em)}${a.origem === 'site' ? ' · pelo site' : a.origem === 'painel' ? ' · no painel' : ''}</span>` : ''}</div>
-          <div style="text-align:right;flex:none">${a.status !== 'confirmado' ? `<span class="tag ${a.status}" style="margin:0">${a.status === 'cancelado' && a.cancelado_pela_cliente ? 'Cancelou' : rotStatus(a.status)}</span>` : `<span class="dir">${brlCurtoCli(a.preco)}</span>`}</div>
-        </button>`).join('')}</div>
-      ${recentes.length > mostrar ? `<div class="center"><button class="link" id="ult-mais">Ver mais</button></div>` : ''}`;
-    $('#ult-mais')?.addEventListener('click', () => { mostrar = Math.min(recentes.length, mostrar + 10); desenharUltimos(); });
-  };
-  desenharUltimos();
-  $('#ultimos').onclick = e => {
-    const b = e.target.closest('[data-ult]');
-    if (b) detalheAgendamento(recentes.find(a => a.id === b.dataset.ult));
-  };
   titulo('Clientes', `${lista.length} cadastrada(s)`);
   const desenhar = () => {
     const q = S.busca.trim().toLowerCase(), qd = soDigitos(q);
@@ -1008,12 +989,43 @@ async function renderClientes() {
     }).join('')}</div>` : `<div class="vazio"><b>${q ? 'Nenhuma cliente encontrada' : 'Nenhuma cliente ainda'}</b>${q ? '' : 'Elas aparecem aqui quando agendam pelo site.'}</div>`;
   };
   desenhar();
-  $('#titulo-todas').hidden = !!S.busca.trim();
-  $('#busca').oninput = e => { S.busca = e.target.value; desenhar(); desenharUltimos(); $('#titulo-todas').hidden = !!S.busca.trim(); };
+  $('#busca').oninput = e => { S.busca = e.target.value; desenhar(); };
   $('#lista-cli').onclick = e => { const b = e.target.closest('[data-c]'); if (b) detalheCliente(lista.find(c => c.id === b.dataset.c)); };
 }
 
 const brlCurtoCli = v => brl(v).replace(',00', '');
+
+async function renderUltimos() {
+  titulo('Clientes', 'Últimos agendamentos');
+  $('#fab').hidden = false;
+  $('#fab').onclick = () => formAgendamento({ data: hojeISO() });
+  conteudo().innerHTML = `<div id="ultimos"><div class="spinner"></div></div>`;
+  const { data, error } = await sb.from('en_agendamentos').select('*, cliente:en_clientes(id,nome,telefone,origem)').order('criado_em', { ascending: false }).limit(100);
+  if (S.aba !== 'ultimos') return;
+  if (error) { $('#ultimos').innerHTML = `<div class="vazio">${esc(erroMsg(error))}</div>`; return; }
+  const recentes = data || [];
+  let mostrar = 20;
+  const desenhar = () => {
+    $('#ultimos').innerHTML = recentes.length ? `
+      <p class="small muted" style="margin:0 4px 10px">Na ordem em que foram feitos, do mais recente para o mais antigo.</p>
+      <div class="lista">${recentes.slice(0, mostrar).map(a => `
+        <button class="item ult" data-ult="${a.id}">
+          <div class="avatar">${iniciais(a.cliente?.nome || '?')}</div>
+          <div class="info"><b>${esc(a.cliente?.nome || 'Cliente')}</b>
+            <span>${esc(a.servico_nome)} · ${DIAS_CURTO[parseISO(a.data).getDay()]}, ${dataCurta(a.data)} às ${hhmm(a.inicio)}</span>
+            ${a.criado_em ? `<span class="small" style="color:var(--ink-3)">agendado ${momentoLocal(a.criado_em)}${a.origem === 'site' ? ' · pelo site' : a.origem === 'painel' ? ' · no painel' : ''}</span>` : ''}</div>
+          <div style="text-align:right;flex:none">${a.status !== 'confirmado' ? `<span class="tag ${a.status}" style="margin:0">${a.status === 'cancelado' && a.cancelado_pela_cliente ? 'Cancelou' : rotStatus(a.status)}</span>` : `<span class="dir">${brlCurtoCli(a.preco)}</span>`}</div>
+        </button>`).join('')}</div>
+      ${recentes.length > mostrar ? `<div class="center" style="margin-top:8px"><button class="link" id="ult-mais">Ver mais</button></div>` : ''}`
+      : `<div class="vazio"><b>Nenhum agendamento ainda</b>Eles aparecem aqui assim que forem feitos.</div>`;
+    $('#ult-mais')?.addEventListener('click', () => { mostrar = Math.min(recentes.length, mostrar + 20); desenhar(); });
+  };
+  desenhar();
+  $('#ultimos').onclick = e => {
+    const b = e.target.closest('[data-ult]');
+    if (b) detalheAgendamento(recentes.find(a => a.id === b.dataset.ult));
+  };
+}
 
 async function detalheCliente(c) {
   const { data: hist } = await sb.from('en_agendamentos').select('*').eq('cliente_id', c.id).order('data', { ascending: false }).order('inicio', { ascending: false }).limit(50);
