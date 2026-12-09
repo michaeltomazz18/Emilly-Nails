@@ -594,7 +594,7 @@ function detalheAgendamento(a) {
     const { error } = await sb.from('en_agendamentos').update({ status: st }).eq('id', a.id);
     if (error) return toast(erroMsg(error), 'erro');
     toast(`Marcado como ${rotStatus(st).toLowerCase()}`);
-    fecharTodas(); renderAgenda();
+    fecharTodas(); aposFechar(recarregarAtual);
   });
   el.querySelector('[data-editar]').onclick = () => formAgendamento({ editar: a });
   el.querySelector('[data-adiantar]')?.addEventListener('click', () => formAdiantar(a));
@@ -609,7 +609,7 @@ function detalheAgendamento(a) {
     if (!await confirmar('Excluir de vez este agendamento? Isso não pode ser desfeito. (Para liberar o horário mantendo o histórico, use “Cancelar”.)', { ok: 'Excluir', perigo: true })) return;
     const { error } = await sb.from('en_agendamentos').delete().eq('id', a.id);
     if (error) return toast(erroMsg(error), 'erro');
-    toast('Agendamento excluído'); fecharTodas(); renderAgenda();
+    toast('Agendamento excluído'); fecharTodas(); aposFechar(recarregarAtual);
   };
 }
 
@@ -774,7 +774,7 @@ async function formAgendamento({ data, inicio, editar, cliente } = {}) {
     S.clientes = null;
     S.dia = d;
     fecharTodas();
-    if (S.aba === 'agenda') renderAgenda(); else trocarAba('agenda');
+    if (S.aba === 'agenda') renderAgenda(); else if (a && S.aba === 'clientes') aposFechar(renderClientes); else trocarAba('agenda');
   };
 }
 
@@ -880,7 +880,7 @@ function detalheProposta(p) {
     if (!await confirmar('Retirar a proposta? O horário oferecido volta a ficar livre e o horário atual da cliente continua igual.', { ok: 'Retirar', perigo: true })) return;
     const { error } = await sb.from('en_propostas').update({ status: 'retirada', respondido_em: new Date().toISOString() }).eq('id', p.id);
     if (error) return toast(erroMsg(error), 'erro');
-    toast('Proposta retirada'); fecharTodas(); if (S.aba === 'agenda') renderAgenda();
+    toast('Proposta retirada'); fecharTodas(); aposFechar(recarregarAtual);
   };
 }
 
@@ -908,7 +908,7 @@ async function menuDia() {
     }
   };
 }
-function recarregarAtual() { if (S.aba === 'agenda') renderAgenda(); else if (S.aba === 'horarios') renderHorarios(); }
+function recarregarAtual() { if (S.aba === 'agenda') renderAgenda(); else if (S.aba === 'horarios') renderHorarios(); else if (S.aba === 'clientes') renderClientes(); }
 
 function formBloqueio(data) {
   const el = abrirSheet({
@@ -964,9 +964,37 @@ async function renderClientes() {
   titulo('Clientes');
   $('#fab').hidden = false;
   $('#fab').onclick = () => formCliente();
-  conteudo().innerHTML = `<div class="busca"><input class="input" id="busca" type="search" placeholder="Buscar por nome ou telefone" value="${esc(S.busca)}" enterkeyhint="search"></div><div id="lista-cli"><div class="spinner"></div></div>`;
-  const lista = await carregarClientes(true);
+  conteudo().innerHTML = `<div class="busca"><input class="input" id="busca" type="search" placeholder="Buscar por nome ou telefone" value="${esc(S.busca)}" enterkeyhint="search"></div>
+    <div id="ultimos"></div>
+    <div class="secao-titulo" id="titulo-todas"><h2>Todas as clientes</h2></div>
+    <div id="lista-cli"><div class="spinner"></div></div>`;
+  const [lista, ult] = await Promise.all([
+    carregarClientes(true),
+    sb.from('en_agendamentos').select('*, cliente:en_clientes(id,nome,telefone,origem)').order('criado_em', { ascending: false }).limit(30),
+  ]);
   if (S.aba !== 'clientes') return;
+  const recentes = ult.data || [];
+  let mostrar = 5;
+  const desenharUltimos = () => {
+    const box = $('#ultimos');
+    if (!recentes.length || S.busca.trim()) { box.innerHTML = ''; return; }
+    box.innerHTML = `<div class="secao-titulo" style="margin-top:4px"><h2>Últimos agendamentos</h2></div>
+      <div class="lista">${recentes.slice(0, mostrar).map(a => `
+        <button class="item ult" data-ult="${a.id}">
+          <div class="avatar">${iniciais(a.cliente?.nome || '?')}</div>
+          <div class="info"><b>${esc(a.cliente?.nome || 'Cliente')}</b>
+            <span>${esc(a.servico_nome)} · ${DIAS_CURTO[parseISO(a.data).getDay()]}, ${dataCurta(a.data)} às ${hhmm(a.inicio)}</span>
+            ${a.criado_em ? `<span class="small" style="color:var(--ink-3)">agendado ${momentoLocal(a.criado_em)}${a.origem === 'site' ? ' · pelo site' : a.origem === 'painel' ? ' · no painel' : ''}</span>` : ''}</div>
+          <div style="text-align:right;flex:none">${a.status !== 'confirmado' ? `<span class="tag ${a.status}" style="margin:0">${a.status === 'cancelado' && a.cancelado_pela_cliente ? 'Cancelou' : rotStatus(a.status)}</span>` : `<span class="dir">${brlCurtoCli(a.preco)}</span>`}</div>
+        </button>`).join('')}</div>
+      ${recentes.length > mostrar ? `<div class="center"><button class="link" id="ult-mais">Ver mais</button></div>` : ''}`;
+    $('#ult-mais')?.addEventListener('click', () => { mostrar = Math.min(recentes.length, mostrar + 10); desenharUltimos(); });
+  };
+  desenharUltimos();
+  $('#ultimos').onclick = e => {
+    const b = e.target.closest('[data-ult]');
+    if (b) detalheAgendamento(recentes.find(a => a.id === b.dataset.ult));
+  };
   titulo('Clientes', `${lista.length} cadastrada(s)`);
   const desenhar = () => {
     const q = S.busca.trim().toLowerCase(), qd = soDigitos(q);
@@ -980,9 +1008,12 @@ async function renderClientes() {
     }).join('')}</div>` : `<div class="vazio"><b>${q ? 'Nenhuma cliente encontrada' : 'Nenhuma cliente ainda'}</b>${q ? '' : 'Elas aparecem aqui quando agendam pelo site.'}</div>`;
   };
   desenhar();
-  $('#busca').oninput = e => { S.busca = e.target.value; desenhar(); };
+  $('#titulo-todas').hidden = !!S.busca.trim();
+  $('#busca').oninput = e => { S.busca = e.target.value; desenhar(); desenharUltimos(); $('#titulo-todas').hidden = !!S.busca.trim(); };
   $('#lista-cli').onclick = e => { const b = e.target.closest('[data-c]'); if (b) detalheCliente(lista.find(c => c.id === b.dataset.c)); };
 }
+
+const brlCurtoCli = v => brl(v).replace(',00', '');
 
 async function detalheCliente(c) {
   const { data: hist } = await sb.from('en_agendamentos').select('*').eq('cliente_id', c.id).order('data', { ascending: false }).order('inicio', { ascending: false }).limit(50);
