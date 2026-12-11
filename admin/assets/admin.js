@@ -66,6 +66,7 @@ const S = {
   propostas: [],
   busca: '',
   canal: null,
+  pendentes: [],   // confirmados cujo horário já terminou (falta marcar concluído/faltou)
 };
 
 const ICON = {
@@ -121,6 +122,15 @@ async function entrarApp() {
   const validas = ['agenda', 'clientes', 'relatorio', 'config', 'servicos', 'horarios', 'ajustes', 'ultimos'];
   if (validas.includes(hp)) trocarAba(hp, GRUPOS[hp]?.some(([k]) => k === hs) ? hs : null); else trocarAba('agenda');
   ouvirNovos();
+  await atualizarPendentes();
+  if (hp === 'pendentes') abrirPendentes();
+  setInterval(() => { if (document.visibilityState === 'visible') atualizarPendentes(); }, 120000);
+  // tocar na notificação com o painel já aberto só troca o endereço para #pendentes
+  window.addEventListener('hashchange', () => {
+    if (location.hash !== '#pendentes') return;
+    if (S.aba !== 'agenda') trocarAba('agenda'); else history.replaceState(history.state, '', '#agenda');
+    atualizarPendentes().then(() => abrirPendentes());
+  });
 }
 
 async function carregarBase() {
@@ -152,6 +162,7 @@ function ouvirNovos() {
         navigator.vibrate?.([30, 60, 30]);
       }
       if (S.aba === 'agenda' && !pilha.length) renderAgenda();
+      else atualizarPendentes();
     })
     .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'en_propostas' }, p => {
       if (p.new.status === 'aceita') { toast('A cliente aceitou adiantar ⏩'); navigator.vibrate?.([30, 60, 30]); }
@@ -160,7 +171,8 @@ function ouvirNovos() {
     })
     .subscribe();
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && S.aba === 'agenda' && !pilha.length) renderAgenda();
+    if (document.visibilityState !== 'visible') return;
+    if (S.aba === 'agenda' && !pilha.length) renderAgenda(); else atualizarPendentes();
   });
 }
 
@@ -334,6 +346,7 @@ async function renderAgenda() {
   }).join('');
 
   conteudo().innerHTML = `<div id="agenda-wrap">
+    <div id="pend-aviso">${avisoPendentesHtml()}</div>
     <div class="stats stats-4">
       <div class="stat"><small>Hoje</small><b>${hj.count ?? 0}</b></div>
       <div class="stat"><small>Semana</small><b>${ativos.length}</b></div>
@@ -354,6 +367,7 @@ async function renderAgenda() {
     <div id="lista-dia">${listaDia(doDia, hor, blDia, excDia, S.propostas.filter(p => p.data === S.dia))}</div>
   </div>`;
 
+  atualizarPendentes();
   $('#turnos').onclick = e => {
     const b = e.target.closest('[data-turno]');
     if (b && !b.classList.contains('sel')) mudarTurno(S.dia, b.dataset.turno, doDia, excDia);
@@ -551,6 +565,7 @@ function listaDia(ags, hor, bloqueios, exc, propostas = []) {
         <div class="info"><b>${esc(a.cliente?.nome || 'Cliente')}</b><span>${esc(a.servico_nome)} · ${brl(a.preco)}</span>
           ${a.obs ? `<span style="font-style:italic">“${esc(a.obs)}”</span>` : ''}
           ${(() => { const p = (S.propostas || []).find(x => x.agendamento_id === a.id); return p ? `<span class="tag proposta">⏩ Oferecido ${dataCurta(p.data)} ${hhmm(p.inicio)} · aguardando</span>` : ''; })()}
+          ${ehPendente(a) ? `<span class="tag pendente">⏰ Já passou · marcar concluído?</span>` : ''}
           ${a.status !== 'confirmado' ? `<span class="tag ${a.status}">${a.cancelado_pela_cliente && a.status === 'cancelado' ? 'Cancelado pela cliente' : rotStatus(a.status)}${a.status === 'cancelado' && a.cancelado_em ? ' ' + momentoLocal(a.cancelado_em) : ''}</span>` : ''}</div>
         ${ICON.chev}</button>`;
     } else if (it.tipo === 'livre') {
@@ -603,7 +618,7 @@ function detalheAgendamento(a) {
     const { error } = await sb.from('en_agendamentos').update({ status: st }).eq('id', a.id);
     if (error) return toast(erroMsg(error), 'erro');
     toast(`Marcado como ${rotStatus(st).toLowerCase()}`);
-    fecharTodas(); aposFechar(recarregarAtual);
+    fecharTodas(); aposFechar(recarregarAtual); atualizarPendentes();
   });
   el.querySelector('[data-editar]').onclick = () => formAgendamento({ editar: a });
   el.querySelector('[data-adiantar]')?.addEventListener('click', () => formAdiantar(a));
@@ -620,6 +635,106 @@ function detalheAgendamento(a) {
     if (error) return toast(erroMsg(error), 'erro');
     toast('Agendamento excluído'); fecharTodas(); aposFechar(recarregarAtual);
   };
+}
+
+// =========================================================
+// Atendimentos pendentes: horário já terminou e ainda está "confirmado"
+// =========================================================
+const ehPendente = a => a.status === 'confirmado' && `${a.data}T${hhmm(a.fim)}` <= agoraLocal();
+const plural = (n, um, varios) => n === 1 ? um : varios;
+
+function avisoPendentesHtml() {
+  const n = S.pendentes.length;
+  if (!n) return '';
+  return `<button class="aviso-pend" data-pendentes>
+    <span class="aviso-pend-ic" aria-hidden="true">⏰</span>
+    <span class="aviso-pend-txt"><b>${n} ${plural(n, 'atendimento pendente', 'atendimentos pendentes')}</b>
+      <small>${plural(n, 'O horário já passou. Marque se foi concluído.', 'Os horários já passaram. Marque se foram concluídos.')}</small></span>
+    ${ICON.chev}</button>`;
+}
+
+async function atualizarPendentes() {
+  const { data, error } = await sb.from('en_agendamentos')
+    .select('*, cliente:en_clientes(id,nome,telefone,origem)')
+    .eq('status', 'confirmado').lte('data', hojeISO())
+    .order('data').order('inicio');
+  if (error) return;
+  S.pendentes = (data || []).filter(ehPendente);
+  const n = S.pendentes.length;
+  // bolinha com o número na aba Agenda e no ícone do app instalado
+  const aba = $('.aba[data-aba="agenda"]');
+  let bol = aba?.querySelector('.aba-badge');
+  if (aba && n && !bol) { bol = document.createElement('span'); bol.className = 'aba-badge'; aba.append(bol); }
+  if (bol) { if (n) { bol.textContent = n > 9 ? '9+' : n; bol.setAttribute('aria-label', `${n} pendentes`); } else bol.remove(); }
+  try { n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch { }
+  const box = $('#pend-aviso');
+  if (box) {
+    box.innerHTML = avisoPendentesHtml();
+    box.onclick = e => { if (e.target.closest('[data-pendentes]')) abrirPendentes(); };
+  }
+  return S.pendentes;
+}
+
+function abrirPendentes() {
+  if (!S.pendentes.length) return toast('Nenhum atendimento pendente 🎉');
+  const corpoHtml = () => {
+    const lista = S.pendentes;
+    if (!lista.length) return `<div class="vazio"><b>Tudo em dia 🎉</b>Todos os atendimentos foram marcados.</div>`;
+    let html = `<p class="small muted" style="margin:0 2px 12px">${plural(lista.length, 'Este horário já passou', 'Estes horários já passaram')} e ainda não ${plural(lista.length, 'foi marcado', 'foram marcados')}. A cliente veio?</p>`;
+    let dia = '';
+    for (const a of lista) {
+      if (a.data !== dia) { dia = a.data; html += `<h4 class="pend-dia">${a.data === hojeISO() ? 'Hoje' : a.data === addDias(hojeISO(), -1) ? 'Ontem' : DIAS_CURTO[parseISO(a.data).getDay()] + ', ' + dataCurta(a.data)}</h4>`; }
+      html += `<div class="pend-card" data-id="${a.id}">
+        <button class="pend-info" data-abrir="${a.id}">
+          <div class="hora"><b>${hhmm(a.inicio)}</b><small>até ${hhmm(a.fim)}</small></div>
+          <div class="info"><b>${esc(a.cliente?.nome || 'Cliente')}</b><span>${esc(a.servico_nome)} · ${brl(a.preco)}</span></div>
+          ${ICON.chev}</button>
+        <div class="pend-acoes">
+          <button class="btn btn-sm pend-ok" data-marcar="concluido">✅ Concluído</button>
+          <button class="btn btn-sm pend-nao" data-marcar="faltou">⚠️ Não veio</button>
+        </div></div>`;
+    }
+    return html;
+  };
+  const baseHtml = () => S.pendentes.length > 1 ? `<button class="btn btn-primario btn-bloco" data-todos>✅ Marcar todos como concluídos</button>` : '';
+  const el = abrirSheet({ titulo: 'Atendimentos pendentes', corpo: `<div id="pend-lista">${corpoHtml()}</div>`, base: `<div id="pend-base" style="display:flex;flex:1">${baseHtml()}</div>` });
+  const redesenhar = () => {
+    $('#pend-lista', el).innerHTML = corpoHtml();
+    $('#pend-base', el).innerHTML = baseHtml();
+    if (!S.pendentes.length) setTimeout(() => { if (pilha.at(-1)?.el === el) fecharSheet(); }, 1200);
+  };
+  const marcar = async (ids, st) => {
+    const { error } = await sb.from('en_agendamentos').update({ status: st }).in('id', ids).eq('status', 'confirmado');
+    if (error) { toast(erroMsg(error), 'erro'); return false; }
+    S.pendentes = S.pendentes.filter(a => !ids.includes(a.id));
+    return true;
+  };
+  el.addEventListener('click', async e => {
+    const ab = e.target.closest('[data-abrir]');
+    if (ab) return detalheAgendamento(S.pendentes.find(a => a.id === ab.dataset.abrir));
+    const mb = e.target.closest('[data-marcar]');
+    if (mb) {
+      const card = mb.closest('.pend-card'), st = mb.dataset.marcar;
+      card.querySelectorAll('button').forEach(b => b.disabled = true);
+      if (!await marcar([card.dataset.id], st)) { card.querySelectorAll('button').forEach(b => b.disabled = false); return; }
+      card.classList.add('feito');
+      toast(st === 'concluido' ? 'Marcado como concluído ✅' : 'Marcado como falta');
+      setTimeout(() => { redesenhar(); aposPendentes(); }, 350);
+      return;
+    }
+    if (e.target.closest('[data-todos]')) {
+      const n = S.pendentes.length;
+      if (!await confirmar(`Marcar ${n} atendimentos como concluídos?`, { ok: 'Marcar todos' })) return;
+      if (!await marcar(S.pendentes.map(a => a.id), 'concluido')) return;
+      toast(`${n} atendimentos concluídos ✅`);
+      redesenhar(); aposPendentes();
+    }
+  });
+}
+// depois de marcar pela lista: atualiza bolinha, aviso e a tela de trás
+function aposPendentes() {
+  atualizarPendentes();
+  if (S.aba === 'agenda') renderAgenda(); else if (S.aba === 'ultimos') renderUltimos();
 }
 
 async function carregarClientes(forcar = false) {

@@ -504,3 +504,32 @@ a { color: var(--rosa-escuro); }
 .rel-sub { margin: 4px 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--ink-2); }
 
 #sub-conteudo .busca { position: static; }
+
+/* ===== Atendimentos pendentes (horário passou, falta marcar) ===== */
+.aviso-pend { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; margin-bottom: 14px; padding: 13px 14px; border-radius: var(--radius); background: var(--amar-claro); border: 1.5px solid #e8c77a; box-shadow: var(--sombra); color: var(--ink); animation: pend-entra .35s ease-out; }
+.aviso-pend-ic { font-size: 24px; line-height: 1; flex: none; }
+.aviso-pend-txt { flex: 1; min-width: 0; }
+.aviso-pend-txt b { display: block; font-size: 15.5px; }
+.aviso-pend-txt small { display: block; color: var(--ink-2); font-size: 13px; font-weight: 600; margin-top: 1px; }
+@keyframes pend-entra { from { opacity: 0; transform: translateY(-6px); } }
+.aba { position: relative; }
+.aba-badge { position: absolute; top: 2px; left: calc(50% + 6px); min-width: 18px; height: 18px; padding: 0 5px; border-radius: 99px; background: var(--verm); color: #fff; font-size: 11px; font-weight: 800; line-height: 18px; text-align: center; box-shadow: 0 0 0 2px var(--abas-bg); }
+.ag .info .tag.pendente, .tag.pendente { background: var(--amar-claro); color: var(--ink); text-transform: none; letter-spacing: 0; }
+.pend-dia { margin: 14px 4px 8px; font-size: 12.5px; text-transform: uppercase; letter-spacing: .06em; color: var(--ink-2); }
+.pend-dia:first-of-type { margin-top: 0; }
+.pend-card { background: var(--card); border: 1px solid var(--line); border-left: 5px solid #e0a93a; border-radius: var(--radius); padding: 12px; margin-bottom: 10px; transition: opacity .3s, transform .3s; }
+.pend-card.feito { opacity: 0; transform: translateX(30px); }
+.pend-info { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; color: inherit; }
+.pend-info .hora { width: 56px; flex: none; }
+.pend-info .hora b { display: block; font-size: 17px; font-weight: 800; }
+.pend-info .hora small { color: var(--ink-3); font-size: 12.5px; white-space: nowrap; }
+.pend-info .info { flex: 1; min-width: 0; }
+.pend-info .info b { display: block; font-size: 15.5px; }
+.pend-info .info span { display: block; color: var(--ink-2); font-size: 13.5px; }
+.pend-acoes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
+.pend-acoes .btn { min-height: 44px; }
+.pend-ok { background: var(--verde-claro); color: var(--verde); }
+.pend-nao { background: var(--verm-claro); color: var(--verm); }
+@media (prefers-color-scheme: dark) {
+  .aviso-pend { border-color: #6b5524; }
+}

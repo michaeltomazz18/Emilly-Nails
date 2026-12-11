@@ -342,3 +342,16 @@ alter table public.en_agendamentos add column if not exists cancelado_em timesta
 -- en_clientes.origem: 'site' (criada por en_agendar) | 'painel' (padrão). O nome só é editável no agendamento para 'painel'.
 alter table public.en_clientes add column if not exists origem text check (origem in ('site','painel'));
 alter table public.en_clientes alter column origem set default 'painel';
+
+-- ===== Atendimentos pendentes =====
+-- Pendente = status 'confirmado' e o horário de término já passou (falta marcar concluído ou faltou).
+-- O painel mostra um aviso na Agenda, um número na aba e a lista para marcar (#pendentes).
+-- Cron "en-pendentes-21h" (00h UTC = 21h Fortaleza) chama en-notificacoes {acao:'pendentes'}: só envia se houver pendentes.
+-- O resumo das 8h também cita quantos atendimentos anteriores ficaram sem marcar.
+select cron.schedule('en-pendentes-21h', '0 0 * * *', $$
+  select net.http_post(
+    url := 'https://lmvurgqrbfljrnpqojcg.supabase.co/functions/v1/en-notificacoes',
+    headers := jsonb_build_object('Content-Type', 'application/json',
+      'x-cron-token', (select cron_token from public.en_push_config where id = 1)),
+    body := '{"acao":"pendentes"}'::jsonb, timeout_milliseconds := 60000)
+$$);

@@ -1,5 +1,5 @@
 // Emilly Nails — notificações no celular da administradora.
-// Cron (8h): resumo do dia. Banco (gatilho): novo agendamento / cancelamento feito pela cliente.
+// Cron (8h): resumo do dia. Cron (21h): atendimentos que já passaram e não foram marcados. Banco (gatilho): novo agendamento / cancelamento feito pela cliente.
 // Painel: chave pública e envio de teste.
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 import webpush from "npm:web-push@3.6.7";
@@ -80,7 +80,31 @@ async function mensagemDoDia(dia: string) {
   let corpo = n === 0 ? "Nenhum agendamento para hoje." : n === 1 ? `1 agendamento hoje, às ${ags[0].inicio.slice(0, 5)}.` : `${n} agendamentos hoje. O primeiro é às ${ags[0].inicio.slice(0, 5)}.`;
   if (exc?.fechado) corpo += " (dia marcado como folga)";
   else if (exc?.turno) corpo += exc.turno === "manha" ? " (atendendo só de manhã)" : " (atendendo só à tarde)";
+  const pend = await contarPendentes();
+  if (pend) corpo += `\n⏰ ${pend} atendimento${pend > 1 ? "s" : ""} anterior${pend > 1 ? "es" : ""} sem marcar se foi concluído.`;
   return { titulo: n === 0 ? "Agenda de hoje 💅" : `Você tem ${n} agendamento${n > 1 ? "s" : ""} hoje 💅`, corpo: corpo + "\nVenha conferir!", tag: "en-diario", url: "./#agenda" };
+}
+
+// Agendamentos confirmados cujo horário de término já passou (Emilly ainda não marcou concluído/faltou).
+const agoraHHMM = () => new Intl.DateTimeFormat("en-GB", { timeZone: "America/Fortaleza", hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date());
+async function listarPendentes() {
+  const dia = hoje();
+  const ags = falhar(await admin.from("en_agendamentos").select("data,fim").eq("status", "confirmado").lte("data", dia)).data as { data: string; fim: string }[];
+  const agora = agoraHHMM();
+  return ags.filter((a) => a.data < dia || a.fim.slice(0, 5) <= agora);
+}
+const contarPendentes = async () => (await listarPendentes()).length;
+
+async function pendentes() {
+  const n = await contarPendentes();
+  if (!n) return { pendentes: 0, enviados: 0 };
+  const r = await enviarParaTodos({
+    titulo: `${n} atendimento${n > 1 ? "s" : ""} para marcar ⏰`,
+    corpo: `${n > 1 ? "Esses horários já passaram" : "Esse horário já passou"}. Marque se ${n > 1 ? "foram concluídos" : "foi concluído"} ou se a cliente faltou.\nToque para conferir.`,
+    tag: "en-pendentes",
+    url: "./#pendentes",
+  });
+  return { pendentes: n, inscricoes: r.inscricoes, enviados: r.enviados, falhas: r.falhas };
 }
 
 async function diario() {
@@ -120,6 +144,7 @@ Deno.serve(async (req) => {
       const c = await chaves();
       if (token !== c.cron_token) return json({ erro: "nao_autorizado" }, 401);
       if (corpo.acao === "diario") return json(await diario());
+      if (corpo.acao === "pendentes") return json(await pendentes());
       if (corpo.acao === "evento" && ["novo", "cancelado", "proposta_aceita", "proposta_recusada"].includes(corpo.tipo)) return json(await evento(corpo.tipo, String(corpo.id), corpo));
       return json({ erro: "acao" }, 400);
     }
@@ -142,6 +167,6 @@ Deno.serve(async (req) => {
     return json({ erro: "acao" }, 400);
   } catch (e) {
     console.error(e);
-    return json({ erro: "interno" }, 500);
+    return json({ erro: "interno", detalhe: (e as Error).message }, 500);
   }
 });
